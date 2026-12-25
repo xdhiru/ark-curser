@@ -31,6 +31,7 @@ class WaitOptimizer:
         self.aggressiveness = get_config_value("adaptive_waits.aggressiveness", 0.7)
         self.save_file = get_config_value("adaptive_waits.save_file", "config/adaptive_waits.pkl")
         self.max_retries = get_config_value("adaptive_waits.max_retries", 4)
+        self.action_max_retries = get_config_value("adaptive_waits.action_max_retries", 3)
         
         self.history: Dict[str, deque] = {}
         self.convergence_data = {}

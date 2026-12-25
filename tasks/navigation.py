@@ -2,42 +2,98 @@
 Navigation utilities with adaptive wait optimization.
 """
 
-from utils.adb import adb_tap, swipe_left, swipe_right, get_cached_screenshot
-from utils.vision import find_template, find_template_in_image
+from utils.adb import adb_tap, swipe_right, get_cached_screenshot
+from utils.vision import (
+    find_template_in_image,
+    find_best_match,
+    template_present,
+)
 from utils.ocr import find_text_coordinates
-from utils.click_helper import click_template, static_wait, adaptive_wait
+from utils.click_helper import click_template, click_region, static_wait, adaptive_wait
 from utils.adaptive_waits import wait_optimizer
+from utils.config_loader import get_config_value
 from utils.logger import logger
 from typing import Optional, List, Dict, Callable, Union, Tuple
 import time
 
+SCREEN_COORDS = get_config_value('screen_coordinates', {})
+# ROIs around fixed worker-panel buttons (avoids full-screen template matching)
+WORKERS_CONFIRM_REGION = tuple(SCREEN_COORDS.get('tp_workers_confirm_region', [1550, 960, 1770, 1070]))
+WORKERS_DESELECT_REGION = tuple(SCREEN_COORDS.get('tp_workers_deselect_region', [620, 960, 900, 1070]))
+
+
+def tap_coord(key: str) -> bool:
+    """Direct tap for a fixed-position UI element, if configured."""
+    coord = SCREEN_COORDS.get(key)
+    if coord is None:
+        return False
+    return adb_tap(int(coord[0]), int(coord[1]))
+
+
 # ==============================================================================
-# 1. State Checks
+# 1. State Checks (reuse cached screenshot; cache is invalidated on every input)
 # ==============================================================================
 
 def is_home_screen() -> bool:
     """Check if currently on home screen."""
-    screenshot = get_cached_screenshot(force_fresh=True)
-    if screenshot is None: return False
-    return bool(find_template_in_image(screenshot, "settings-icon"))
+    screenshot = get_cached_screenshot()
+    if screenshot is None:
+        return False
+    return template_present(screenshot, "settings-icon")
+
 
 def is_base() -> bool:
     """Check if currently at base view (looking for Overview icon)."""
-    screenshot = get_cached_screenshot(force_fresh=True)
-    if screenshot is None: return False
-    return bool(find_template_in_image(screenshot, "base-overview-icon"))
+    screenshot = get_cached_screenshot()
+    if screenshot is None:
+        return False
+    return template_present(screenshot, "base-overview-icon")
+
 
 def is_inside_tp() -> bool:
     """Check if currently at trading post view."""
-    screenshot = get_cached_screenshot(force_fresh=True)
-    if screenshot is None: return False
-    return bool(find_template_in_image(screenshot, "check-if-inside-tp"))
+    screenshot = get_cached_screenshot()
+    if screenshot is None:
+        return False
+    return template_present(screenshot, "check-if-inside-tp")
+
+
+def is_workers_section_open(screenshot=None) -> bool:
+    """Check if the trading post worker selection panel is visible."""
+    shot = screenshot if screenshot is not None else get_cached_screenshot()
+    if shot is None:
+        return False
+    if find_best_match(shot, "tp-workers-confirm-button", region=WORKERS_CONFIRM_REGION):
+        return True
+    return find_best_match(shot, "tp-workers-deselect-all-button", region=WORKERS_DESELECT_REGION) is not None
+
 
 def is_base_overview_open() -> bool:
     """Check if base overview menu is open (Trading post icons visible)."""
-    screenshot = get_cached_screenshot(force_fresh=True)
-    if screenshot is None: return False
-    return bool(find_template_in_image(screenshot, "trading-post-icon-small"))
+    screenshot = get_cached_screenshot()
+    if screenshot is None:
+        return False
+    return template_present(screenshot, "trading-post-icon-small")
+
+
+def describe_screen(screenshot=None) -> str:
+    """Best-effort description of current screen (for logs/recovery)."""
+    shot = screenshot if screenshot is not None else get_cached_screenshot()
+    if shot is None:
+        return "unknown"
+    states = []
+    if template_present(shot, "settings-icon"):
+        states.append("home")
+    if template_present(shot, "base-overview-icon"):
+        states.append("base")
+    if template_present(shot, "check-if-inside-tp"):
+        states.append("inside_tp")
+    if template_present(shot, "login-expired-prompt"):
+        states.append("login_expired")
+    if is_workers_section_open(shot):
+        states.append("workers_open")
+    return ",".join(states) if states else "unknown"
+
 
 # ==============================================================================
 # 2. Login & Session Management
@@ -45,22 +101,28 @@ def is_base_overview_open() -> bool:
 
 def is_login_expired() -> bool:
     """Check for login-expired-prompt in current screen."""
-    screenshot = get_cached_screenshot(force_fresh=True)
-    if screenshot is None: return False
-    return bool(find_template_in_image(screenshot, "login-expired-prompt"))
+    screenshot = get_cached_screenshot()
+    if screenshot is None:
+        return False
+    return template_present(screenshot, "login-expired-prompt")
+
 
 def open_inbox() -> bool:
     """Opens inbox from home screen."""
-    if not reach_home_screen(): return False
+    if not reach_home_screen():
+        return False
 
-    success, _ = click_template(
-        "home-screen-inbox-icon",
-        timing_key="inbox_open_click",
-        wait_after=False
-    )
+    success = tap_coord("home_inbox_icon")
+    if not success:
+        success, _ = click_template(
+            "home-screen-inbox-icon",
+            timing_key="inbox_open_click",
+            wait_after=False,
+        )
 
     static_wait("server_check_delay")
     return success
+
 
 def perform_login() -> bool:
     """
@@ -72,9 +134,9 @@ def perform_login() -> bool:
     logger.info("Performing login sequence...")
 
     click_template(
-        "login-expired-prompt-confirmation", 
+        "login-expired-prompt-confirmation",
         timing_key="error_confirm_click",
-        max_retries=1
+        max_retries=1,
     )
 
     if not click_template("login-start-button", timing_key="login_start_click")[0]:
@@ -85,24 +147,37 @@ def perform_login() -> bool:
     if adaptive_wait("login_sequence", is_home_screen, timeout=60):
         logger.info("Login successful")
         return True
-    
+
     logger.error("Login timeout - Home screen never appeared.")
     return False
+
 
 def validate_login_session() -> bool:
     """
     Orchestrator: Checks session, relogins if needed, cleans up UI.
     """
     logger.debug("Validating login session...")
-    
+
+    # Fast path: popup already visible on the current screen
+    if is_login_expired():
+        return perform_login()
+
     if not open_inbox():
         return perform_login()
 
     if is_login_expired():
         return perform_login()
-    else:
-        logger.debug("Session is valid. Closing inbox.")
-        return click_template("back-icon-2", description="close_inbox", wait_after=True)[0]
+
+    logger.debug("Session is valid. Closing inbox.")
+    success = tap_coord("inbox_back_button")
+    if not success:
+        success, _ = click_template(
+            "back-icon-2", description="close_inbox", wait_after=False, max_retries=0
+        )
+    if success:
+        static_wait("post_click_wait")
+    return success
+
 
 # ==============================================================================
 # 3. Core Navigation
@@ -110,102 +185,123 @@ def validate_login_session() -> bool:
 
 def reach_home_screen(max_attempts: int = 15) -> bool:
     logger.debug("Navigating to home screen")
-    
+
     for _ in range(max_attempts):
         if is_home_screen():
             return True
-        
-        success, _ = click_template(
-            "back-icon",
-            wait_after=False,
-            description="reach_home:back",
-            timing_key="nav_back_click",
-            max_retries=0,
-            learn=False
-        )
-        
+
+        success = tap_coord("back_button")
+        if not success:
+            success, _ = click_template(
+                "back-icon",
+                wait_after=False,
+                description="reach_home:back",
+                timing_key="nav_back_click",
+                max_retries=0,
+                learn=False,
+            )
+
         if success:
             static_wait("screen_transition")
         else:
-            static_wait("retry_delay") 
-    
+            static_wait("retry_delay")
+
     logger.warning(f"Failed to reach home screen after {max_attempts} attempts")
     return False
 
+
 def reach_base(max_back_attempts: int = 15) -> bool:
     logger.debug("Navigating to base")
-    
+
     for _ in range(max_back_attempts):
-        if is_base():
+        screenshot = get_cached_screenshot()
+        if screenshot is None:
+            static_wait("retry_delay")
+            continue
+
+        if template_present(screenshot, "base-overview-icon"):
             return True
-        
-        if is_home_screen():
+
+        if template_present(screenshot, "settings-icon"):
             logger.debug("Reached home screen, navigating to base")
+            success = tap_coord("base_icon")
+            if not success:
+                success, _ = click_template(
+                    "base-icon",
+                    description="reach_base:base_icon",
+                    wait_after=False,
+                    max_retries=0,
+                )
+
+            if success and adaptive_wait("base_transition", is_base, timeout=15):
+                return True
+            continue
+
+        success = tap_coord("back_button")
+        if not success:
             success, _ = click_template(
-                "base-icon", 
-                description="reach_base:base_icon",
-                wait_after=False
+                "back-icon",
+                wait_after=False,
+                description="reach_base:back",
+                max_retries=0,
             )
-            
-            if success:
-                if adaptive_wait("base_transition", is_base):
-                    return True
-        
-        success, _ = click_template(
-            "back-icon", 
-            wait_after=False,
-            description="reach_base:back"
-        )
-        
+
         if success:
             static_wait("screen_transition")
-    
+        else:
+            static_wait("retry_delay")
+
     logger.warning("Failed to navigate to base")
     return False
+
 
 def reach_base_left_side() -> bool:
     if not reach_base():
         return False
-    
+
     # Check for zoomed out view
     screenshot = get_cached_screenshot()
     if screenshot is not None:
-        zoomed_out = find_template_in_image(screenshot, "trading-post-zoomed-out-base")
+        zoomed_out = find_best_match(screenshot, "trading-post-zoomed-out-base")
         if zoomed_out:
             logger.debug("Base appears zoomed out, repositioning")
-            click_template([zoomed_out[0]], description="zoomed-out-correction") 
+            adb_tap(zoomed_out["x"], zoomed_out["y"])
+            static_wait("post_click_wait")
             if not reach_base():
                 return False
-    
+
     swipe_right()
-    static_wait("swipe_completion")
     swipe_right()
     static_wait("base_left_side_position")
     return True
 
+
 def enter_base_overview() -> bool:
-    if not reach_base(): return False
-    
+    if not reach_base():
+        return False
+
     success, _ = click_template("base-overview-icon", threshold=0.8, wait_after=False)
-    
+
     if success:
         if adaptive_wait("base_overview_load", is_base_overview_open):
             return True
     return False
 
+
 def ensure_at_location(
     check_func: Callable[[], bool],
     navigate_func: Callable[[], bool],
-    location: str = "target location"
+    location: str = "target location",
 ) -> bool:
     if check_func():
         return True
-    
+
     logger.info(f"Navigating to {location}...")
     success = navigate_func()
     if success:
         static_wait("post_navigation")
     return success
+
 
 # ==============================================================================
 # 4. Vision & Interaction
@@ -213,97 +309,101 @@ def ensure_at_location(
 
 def find_trading_posts() -> List[Dict]:
     logger.debug("Searching for trading posts")
-    
-    first_match = wait_for_template("trading-post", timeout=5, check_interval=0.5)
-    
-    if first_match:
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
         screenshot = get_cached_screenshot(force_fresh=True)
-        matches = find_template_in_image(screenshot, "trading-post")
-        logger.debug(f"Found {len(matches)} trading post(s)")
-        return matches
-        
+        if screenshot is not None:
+            matches = find_template_in_image(screenshot, "trading-post")
+            if matches:
+                matches.sort(key=lambda m: m["x"])
+                logger.debug(f"Found {len(matches)} trading post(s)")
+                return matches
+        time.sleep(0.25)
+
+    logger.warning("No trading posts found within timeout")
     return []
+
 
 def find_factories() -> List[Dict]:
     logger.debug("Searching for factories")
-    
-    first_match = wait_for_template("factory", timeout=5, check_interval=0.5)
-    
-    if first_match:
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
         screenshot = get_cached_screenshot(force_fresh=True)
-        matches = find_template_in_image(screenshot, "factory")
-        logger.debug(f"Found {len(matches)} factory(ies)")
-        return matches
-        
+        if screenshot is not None:
+            matches = find_template_in_image(screenshot, "factory")
+            if matches:
+                matches.sort(key=lambda m: m["x"])
+                logger.debug(f"Found {len(matches)} factory(ies)")
+                return matches
+        time.sleep(0.25)
+
+    logger.warning("No factories found within timeout")
     return []
 
+
 def find_and_click_text(
-    text: str, 
+    text: str,
     confidence_threshold: float = 0.6,
-    max_retries: int = None
+    max_retries: int = None,
 ) -> Tuple[bool, int]:
     if max_retries is None:
-        max_retries = wait_optimizer.max_retries
-    
+        max_retries = wait_optimizer.action_max_retries
+
     for retry_count in range(max_retries + 1):
         wait_time = wait_optimizer.get_wait_time("text_find")
         time.sleep(wait_time)
-        
+
         coords = find_text_coordinates(text, confidence_threshold)
-        
+
         success = False
         if coords:
             success = adb_tap(coords[0][0], coords[0][1])
-            
+
         should_retry, next_wait = wait_optimizer.record_wait_result(
             "text_find", wait_time, success, retry_count
         )
-        
+
         if success:
             static_wait("post_click_wait")
             return True, retry_count
-        
+
         if not should_retry or retry_count >= max_retries:
             break
-            
+
         extra_wait = next_wait - wait_time
         if extra_wait > 0:
             time.sleep(extra_wait)
-    
+
     return False, max_retries
+
 
 def wait_for_template(
     template_name: str,
     timeout: int = 40,
     threshold: float = 0.8,
-    check_interval: float = None
+    check_interval: float = 0.15,
+    region: Optional[Tuple[int, int, int, int]] = None,
+    post_wait: bool = True,
 ) -> Optional[Dict]:
     logger.debug(f"Waiting for '{template_name}' (timeout: {timeout}s)")
-    
-    if check_interval is None:
-        check_interval = wait_optimizer.get_wait_time("template_check_interval")
-    
-    start_time = time.time()
-    
-    while time.time() - start_time < timeout:
-        screenshot = get_cached_screenshot(force_fresh=True)
-        if screenshot is None:
-            time.sleep(check_interval)
-            continue
 
-        matches = find_template_in_image(screenshot, template_name, threshold)
-        if matches:
-            static_wait("post_template_find")
-            return matches[0]
-        
-        wait_optimizer.record_wait_result(
-            "template_check_interval", check_interval, False, 0
-        )
-        
+    start_time = time.monotonic()
+
+    while time.monotonic() - start_time < timeout:
+        screenshot = get_cached_screenshot(force_fresh=True)
+        if screenshot is not None:
+            match = find_best_match(screenshot, template_name, threshold, region)
+            if match:
+                if post_wait:
+                    static_wait("post_template_find")
+                return match
         time.sleep(check_interval)
-    
+
     logger.warning(f"Template '{template_name}' not found after {timeout}s")
     return None
+
 
 # ==============================================================================
 # 5. Utilities
@@ -313,7 +413,7 @@ def retry_operation(
     func: Callable[[], bool],
     max_attempts: int = 3,
     delay_type: str = "retry_delay",
-    desc: str = "operation"
+    desc: str = "operation",
 ) -> bool:
     for attempt in range(1, max_attempts + 1):
         if func():

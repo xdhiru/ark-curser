@@ -1,74 +1,152 @@
 """
-OCR utilities using EasyOCR.
+OCR utilities using EasyOCR (lazy loaded so startup/template-only paths stay fast).
 """
 
-import easyocr
 import re
+import time
 import numpy as np
-from typing import Optional, List, Tuple
+from typing import Optional, List, Tuple, Iterable
 from difflib import SequenceMatcher
 from utils.config_loader import get_config_value
 from utils.adb import get_cached_screenshot
 from utils.logger import logger
 
-# Init Reader
+# Init Reader lazily
 USE_GPU = get_config_value("use_gpu", False)
-_reader = easyocr.Reader(['en'], gpu=USE_GPU)
+_reader = None
 
 # Regex
 _DIGITS = re.compile(r'[^0-9]')
 _ALPHANUM = re.compile(r'[^A-Za-z0-9]')
 
-def read_timer_from_region(x1, y1, x2, y2) -> Optional[int]:
+
+def get_ocr_reader():
+    """Return the EasyOCR reader, creating it on first use."""
+    global _reader
+    if _reader is None:
+        start = time.monotonic()
+        logger.info("Initializing EasyOCR reader (one-time load)...")
+        import easyocr
+        _reader = easyocr.Reader(['en'], gpu=USE_GPU)
+        logger.info(f"EasyOCR ready in {time.monotonic() - start:.2f}s")
+    return _reader
+
+
+def read_timer_from_region(
+    x1: int, y1: int, x2: int, y2: int,
+    screenshot: Optional[np.ndarray] = None,
+) -> Optional[int]:
     """Reads HHMMSS timer and returns seconds."""
-    screen = get_cached_screenshot()
-    if screen is None: return None
-    
+    screen = screenshot if screenshot is not None else get_cached_screenshot()
+    if screen is None:
+        return None
+
     crop = screen[y1:y2, x1:x2]
-    result = _reader.readtext(crop, detail=0, allowlist='0123456789')
-    
+    if crop.size == 0:
+        return None
+
+    reader = get_ocr_reader()
+    result = reader.readtext(
+        crop, detail=0, allowlist='0123456789', paragraph=False
+    )
+
     text = _DIGITS.sub('', "".join(result))
-    if len(text) != 6: return None
-    
+    if len(text) != 6:
+        return None
+
     try:
         h, m, s = int(text[:2]), int(text[2:4]), int(text[4:6])
-        return h * 3600 + m * 60 + s
     except ValueError:
         return None
 
-def read_text_from_image(image: np.ndarray, x1: int, y1: int, x2: int, y2: int) -> Optional[str]:
+    if not (0 <= h < 24 and 0 <= m < 60 and 0 <= s < 60):
+        return None
+
+    total = h * 3600 + m * 60 + s
+    # 00:00:00 usually means an OCR misread / transition frame, not a fresh order
+    if total <= 0:
+        return None
+    return total
+
+
+def read_text_from_image(
+    image: np.ndarray, x1: int, y1: int, x2: int, y2: int
+) -> Optional[str]:
     """Reads text from a specific region of an image."""
     crop = image[y1:y2, x1:x2]
-    result = _reader.readtext(crop, detail=0)
-    
+    if crop.size == 0:
+        return None
+    reader = get_ocr_reader()
+    result = reader.readtext(crop, detail=0)
+
     clean = _ALPHANUM.sub('', "".join(result))
     return clean if clean else None
 
-def find_text_coordinates(target: str, threshold: float = 0.6) -> Optional[List[Tuple[int, int]]]:
-    """Finds screen coordinates of specific text."""
-    screen = get_cached_screenshot()
-    if screen is None: return None
-    
-    results = _reader.readtext(screen)
+
+def resolve_known_text(
+    text: Optional[str], candidates: Iterable[str], cutoff: float = 0.72
+) -> Optional[str]:
+    """Map noisy OCR text onto a known name (returns None if no close match)."""
+    if not text:
+        return None
+    norm = _ALPHANUM.sub('', text).lower()
+    if not norm:
+        return None
+    best = None
+    best_score = 0.0
+    for candidate in candidates:
+        cand_norm = _ALPHANUM.sub('', candidate).lower()
+        if cand_norm == norm:
+            return candidate
+        score = SequenceMatcher(None, norm, cand_norm).ratio()
+        if score > best_score:
+            best_score = score
+            best = candidate
+    return best if best_score >= cutoff else None
+
+
+def find_text_coordinates(
+    target: str,
+    threshold: float = 0.6,
+    screenshot: Optional[np.ndarray] = None,
+    region: Optional[Tuple[int, int, int, int]] = None,
+) -> Optional[List[Tuple[int, int]]]:
+    """Finds screen coordinates of specific text (optionally restricted to a region)."""
+    screen = screenshot if screenshot is not None else get_cached_screenshot()
+    if screen is None:
+        return None
+
+    ox, oy = 0, 0
+    crop = screen
+    if region is not None:
+        x1, y1, x2, y2 = region
+        crop = screen[y1:y2, x1:x2]
+        ox, oy = x1, y1
+        if crop.size == 0:
+            return None
+
+    reader = get_ocr_reader()
+    results = reader.readtext(crop)
     target_clean = target.lower().strip()
-    
+
     matches = []
     best_score = 0
-    
+
     for bbox, text, conf in results:
-        if conf < 0.3: continue
-        
+        if conf < 0.3:
+            continue
+
         score = SequenceMatcher(None, target_clean, text.lower().strip()).ratio()
         if score >= threshold:
             # Calculate Center
             (tl, tr, br, bl) = bbox
-            center_x = int((tl[0] + br[0]) / 2)
-            center_y = int((tl[1] + br[1]) / 2)
-            
+            center_x = int((tl[0] + br[0]) / 2) + ox
+            center_y = int((tl[1] + br[1]) / 2) + oy
+
             if score > best_score:
                 matches = [(center_x, center_y)]
                 best_score = score
             elif score == best_score:
                 matches.append((center_x, center_y))
-                
+
     return matches if matches else None

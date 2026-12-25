@@ -3,24 +3,55 @@ Trading post management with curse/uncurse scheduling.
 """
 
 import logging
-from tasks.navigation import reach_base, reach_base_left_side, is_inside_tp, find_trading_posts, validate_login_session
-from utils.ocr import read_text_from_image, read_timer_from_region, find_text_coordinates
-from utils.adb import adb_tap, get_cached_screenshot, swipe_right, slow_swipe_left
+import heapq
+import time
+from contextlib import contextmanager
+from collections import OrderedDict
+from typing import List, Tuple, Optional, Iterable, Dict
+
+from tasks.navigation import (
+    reach_base,
+    reach_base_left_side,
+    is_inside_tp,
+    is_workers_section_open,
+    find_trading_posts,
+    validate_login_session,
+    perform_login,
+    is_login_expired,
+    tap_coord,
+    describe_screen,
+)
+from utils.ocr import (
+    read_text_from_image,
+    read_timer_from_region,
+    find_text_coordinates,
+    resolve_known_text,
+)
+from utils.adb import adb_tap, get_cached_screenshot, slow_swipe_left
 from utils.logger import logger
 from utils.time_helper import get_ist_time_and_remaining
-from utils.vision import find_template_in_image
+from utils.vision import (
+    find_best_match,
+    find_best_template_in_region,
+    find_templates_in_region,
+    template_present,
+)
 from utils.click_helper import click_template, click_region, static_wait, adaptive_wait
-from utils.adaptive_waits import wait_optimizer
 from utils.config_loader import get_config_value
-import time
-import heapq
-from typing import List, Tuple, Optional, Iterable
-from contextlib import contextmanager
 
 SCREEN_COORDS = get_config_value('screen_coordinates', {})
 TESTING = get_config_value('currently_testing', False)
-CURSE_EXECUTION_BUFFER = 2 if TESTING else get_config_value('curse_execution_buffer', 60)
-CURSE_CONFLICT_THRESHOLD = get_config_value('curse_conflict_threshold', 240)
+
+CURSE_EXECUTION_BUFFER = 2 if TESTING else float(get_config_value('curse_execution_buffer', 18))
+CURSE_CONFLICT_THRESHOLD = float(get_config_value('curse_conflict_threshold', 240))
+CURSE_PRELAY = float(get_config_value('curse_prelay', 10))
+UNCURSE_DELAY = float(get_config_value('uncurse_delay', 10))
+STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
+LOGIN_VALIDATION_INTERVAL = float(get_config_value('login_validation_interval', 1800))
+LOGIN_VALIDATION_MIN_LEAD = float(get_config_value('login_validation_min_lead', 45))
+WORKER_SEARCH_MAX_SWIPES = int(get_config_value('worker_search_max_swipes', 6))
+WORKER_GRID_REGION = tuple(SCREEN_COORDS.get('worker_grid_region', [700, 230, 1840, 1040]))
+
 
 class WorkerConfig:
     WORKERS = {
@@ -44,348 +75,698 @@ class WorkerConfig:
     }
     CURSE_WORKERS = ('Proviso', 'Quartz', 'Tequila')
 
+    # Precomputed lookup tables
+    TEMPLATE_TO_NAME = {tpl: name for name, (_, tpl) in WORKERS.items()}
+    TEMPLATE_NAMES = tuple(tpl for _, tpl in WORKERS.values())
+    KNOWN_NAMES = tuple(WORKERS.keys())
+
+
 class TradingPostAdapter(logging.LoggerAdapter):
     def process(self, msg, kwargs):
         return f"[TP {self.extra['tp_id']}] {msg}", kwargs
 
+
 class TradingPost:
     _instances = []
     _curse_uncurse_queue = []
-    
+    _seq_counter = 0
+    _stationed_tp_id = None
+    _last_validation_time = 0.0
+
     def __init__(self, x: int, y: int, tp_id: int):
         self.x = x
         self.y = y
         self.id = tp_id
         self.productivity_workers = []
-        self.execution_time = 0
+        self.execution_time = 0.0
         self.is_cursed = False
-        
+
         self.logger = TradingPostAdapter(logger, {'tp_id': tp_id})
-        
+
         self._instances.append(self)
         self._initialize()
-    
+
     def _initialize(self):
         self.logger.debug("Initializing")
         if self._update_execution_time():
             self._schedule_curse()
-    
+        else:
+            self.logger.error("Failed to read order timer during initialization")
+
     # --- Navigation ---
+    def _is_inside_this_tp(self) -> bool:
+        if self._stationed_tp_id is not None and self._stationed_tp_id != self.id:
+            return False
+        return is_inside_tp() or is_workers_section_open()
+
+    def ensure_inside(self) -> bool:
+        with self._ensure_inside_tp() as ready:
+            return ready
+
     @contextmanager
     def _ensure_inside_tp(self):
+        if self._is_inside_this_tp():
+            yield True
+            return
+
+        reach_base_left_side()
         for _ in range(3):
-            if is_inside_tp():
-                yield True
-                return
-            
-            if self._enter_trading_post()[0]:
-                adaptive_wait("tp_interior_load", is_inside_tp)
-                yield True
-                return
-                
-        self.logger.error("Failed to confirm entry.")
+            if self._enter_trading_post():
+                if adaptive_wait("tp_interior_load", is_inside_tp, timeout=10):
+                    self._stationed_tp_id = self.id
+                    yield True
+                    return
+                logger.debug("Inside template did not appear after entering, retrying entry")
+
+        self._stationed_tp_id = None
+        self.logger.error(f"Failed to confirm entry. Screen: {describe_screen()}")
         yield False
 
-    def _enter_trading_post(self) -> Tuple[bool, int]:
+    def _enter_trading_post(self) -> bool:
         """
         Robust entry logic. Handles two cases:
         1. Normal Entry: Click TP -> Dialog Opens -> Click Arrow.
         2. Order Ready: Click TP -> Order Collected -> Wait -> Retry Click TP -> Dialog Opens.
         """
         max_attempts = 3
-        
+
         for attempt in range(max_attempts):
-            click_region(
-                (self.x-10, self.y-10, self.x+10, self.y+10), 
-                max_retries=0,
-                sleep_after=0,
-                description=f"TP{self.id}:tap tp from base"
-            )            
-            success, retries = click_template(
-                "tp-entry-arrow", 
-                max_retries=2,
-                description=f"TP{self.id}:tap tp-entry-arrow",
-                timing_key="tp_entry_dialog"
+            adb_tap(self.x, self.y)
+
+            arrow = None
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                screenshot = get_cached_screenshot(force_fresh=True)
+                if screenshot is not None:
+                    arrow = find_best_match(screenshot, "tp-entry-arrow", 0.8)
+                    if arrow:
+                        break
+                    if template_present(screenshot, "check-if-inside-tp"):
+                        # Entered directly (handled by caller's adaptive wait as well)
+                        self._stationed_tp_id = self.id
+                        return True
+                time.sleep(0.1)
+
+            if arrow:
+                logger.debug(f"Clicking 'tp-entry-arrow' at ({arrow['x']}, {arrow['y']})")
+                adb_tap(arrow["x"], arrow["y"])
+                self._stationed_tp_id = self.id
+                return True
+
+            self.logger.info(
+                f"Entry dialog did not appear (Attempt {attempt+1}). Assuming Order Collection."
             )
-            
-            if success:
-                return True, retries
-            
-            self.logger.info(f"Entry dialog did not appear (Attempt {attempt+1}). Assuming Order Collection.")
-            static_wait("order_collection_animation") 
+            static_wait("order_collection_animation")
 
         self.logger.error(f"Failed to enter Trading Post {self.id} after {max_attempts} attempts.")
-        return False, 0
-    
+        return False
+
     def _enter_workers_section(self) -> Tuple[bool, int]:
+        if is_workers_section_open():
+            return True, 0
+
         static_wait("pre_workers_click")
-        x, y = SCREEN_COORDS['tp_workers_entry_button']
-        s, r = click_region((x-5, y-5, x+5, y+5))
-        
-        if s:
-            def is_worker_section_loaded():
-                s = get_cached_screenshot(force_fresh=True)
-                return bool(find_template_in_image(s, "tp-workers-deselect-all-button"))
-            
-            adaptive_wait("tp_workers_section_load", is_worker_section_loaded)
-            
-        return s, r
+        success = tap_coord("tp_workers_entry_button")
+        if not success:
+            x, y = SCREEN_COORDS['tp_workers_entry_button']
+            success, _ = click_region((x - 5, y - 5, x + 5, y + 5), max_retries=1)
+
+        if success:
+            loaded = adaptive_wait(
+                "tp_workers_section_load", is_workers_section_open, timeout=8
+            )
+            return loaded, 0
+
+        return False, 0
 
     # --- Scanning ---
     def _update_execution_time(self) -> bool:
         with self._ensure_inside_tp() as ready:
-            if not ready: return False
-            
-            for i in range(3):
-                static_wait("timer_read_delay") 
-                timer = read_timer_from_region(*SCREEN_COORDS['order_timer_scan_region'])
-                
+            if not ready:
+                return False
+
+            region = SCREEN_COORDS['order_timer_scan_region']
+            for attempt in range(3):
+                screenshot = get_cached_screenshot(force_fresh=(attempt > 0))
+                timer = read_timer_from_region(*region, screenshot=screenshot)
+
                 if timer is not None:
                     self.execution_time = time.time() + timer
                     ist, rem = get_ist_time_and_remaining(self.execution_time)
                     self.logger.info(f"Next execution {ist} (in {rem})")
                     return True
+
+                if attempt < 2:
+                    time.sleep(0.25)
+
+        self.logger.error("Failed to read order timer after 3 attempts")
         return False
 
     # --- Scheduling ---
-    def _schedule_curse(self, prelay: int = 40):
-        if self.execution_time <= 0: return
+    @classmethod
+    def _push_event(cls, tp: 'TradingPost', event_time: float, is_curse: bool):
+        # Replace any existing event of the same type for this TP
+        cls._curse_uncurse_queue[:] = [
+            e for e in cls._curse_uncurse_queue
+            if not (e[2].id == tp.id and e[3] == is_curse)
+        ]
+        heapq.heapify(cls._curse_uncurse_queue)
+        cls._seq_counter += 1
+        heapq.heappush(cls._curse_uncurse_queue, (event_time, cls._seq_counter, tp, is_curse))
+
+    def _schedule_curse(self, prelay: Optional[float] = None):
+        if self.execution_time <= 0:
+            return
+        if prelay is None:
+            prelay = CURSE_PRELAY
         curse_time = self.execution_time - prelay
-        heapq.heappush(self._curse_uncurse_queue, (curse_time, self, True))
+        self._push_event(self, curse_time, True)
         self.logger.debug(f"Scheduled CURSE at {curse_time}")
 
-    def _schedule_uncurse(self, delay: int = 10):
-        if self.execution_time <= 0: return
+    def _schedule_uncurse(self, delay: Optional[float] = None):
+        if self.execution_time <= 0:
+            return
+        if delay is None:
+            delay = UNCURSE_DELAY
         uncurse_time = self.execution_time + delay
-        heapq.heappush(self._curse_uncurse_queue, (uncurse_time, self, False))
+        self._push_event(self, uncurse_time, False)
         self.logger.debug(f"Scheduled UNCURSE at {uncurse_time}")
+
+    def _schedule_retry(self, is_curse: bool, delay: float = 15.0):
+        if is_curse:
+            # Curse runs immediately at wake time (= event_time - buffer)
+            event_time = time.time() + CURSE_EXECUTION_BUFFER + delay
+        else:
+            # Uncurse waits until event_time before acting
+            event_time = time.time() + delay
+        self._push_event(self, event_time, is_curse)
+        type_str = "CURSE" if is_curse else "UNCURSE"
+        self.logger.warning(f"Scheduled {type_str} retry in {delay:.0f}s")
 
     # --- Worker Logic ---
     def _save_productivity_workers(self) -> Tuple[bool, int]:
-        screenshot = get_cached_screenshot(force_fresh=True)
-        if screenshot is None: return False, 0
-        
+        screenshot = get_cached_screenshot()
+        if screenshot is None:
+            screenshot = get_cached_screenshot(force_fresh=True)
+        if screenshot is None:
+            return False, 0
+
         self.productivity_workers = []
         regions = [
             SCREEN_COORDS['productivity_worker_1_region'],
             SCREEN_COORDS['productivity_worker_2_region'],
-            SCREEN_COORDS['productivity_worker_3_region']
+            SCREEN_COORDS['productivity_worker_3_region'],
         ]
-        
+
         for region in regions:
-            worker_text = read_text_from_image(screenshot, *region)
-            self.productivity_workers.append(worker_text if worker_text else "Unknown")
-            
+            template_name, _ = find_best_template_in_region(
+                screenshot,
+                WorkerConfig.TEMPLATE_NAMES,
+                region=tuple(region),
+                threshold=0.78,
+            )
+            worker_name = WorkerConfig.TEMPLATE_TO_NAME.get(template_name) if template_name else None
+
+            if not worker_name:
+                worker_text = read_text_from_image(screenshot, *region)
+                if worker_text:
+                    worker_name = resolve_known_text(worker_text, WorkerConfig.KNOWN_NAMES) or worker_text
+
+            if worker_name:
+                self.productivity_workers.append(worker_name)
+            else:
+                self.logger.warning(f"Could not identify worker in region {region}")
+
         self.logger.info(f"Saved workers: {self.productivity_workers}")
+        if len(self.productivity_workers) != len(regions):
+            self.logger.error("Could not identify all productivity workers")
+            return False, 0
         return True, 0
 
     def _sort_workers(self):
-        click_template("worker-list-sort-by-trust", timing_key="worker_list_ready")
-        click_template("worker-list-sort-by-skill", timing_key="worker_list_ready")
+        if not tap_coord("worker_sort_trust"):
+            click_template(
+                "worker-list-sort-by-trust",
+                timing_key="worker_list_ready",
+                wait_after=False,
+            )
+        static_wait("worker_list_ready")
 
-    def _find_and_select_worker(self, target: str, is_template: bool) -> bool:
-        for swipe_count in range(15):
-            if is_template:
-                s, _ = click_template(target, max_retries=1, wait_after=True)
-                if s: 
-                    static_wait("worker_selection_feedback")
-                    return True
-            else:
-                coords = find_text_coordinates(target)
-                if coords:
-                    adb_tap(coords[0][0], coords[0][1])
-                    static_wait("worker_selection_feedback")
-                    return True
+        if not tap_coord("worker_sort_skill"):
+            click_template(
+                "worker-list-sort-by-skill",
+                timing_key="worker_list_ready",
+                wait_after=False,
+            )
+        static_wait("worker_list_ready")
+
+    def _tap_category(self, category: str) -> bool:
+        icons = SCREEN_COORDS.get('operator_category_icons', {})
+        coord = icons.get(category.lower())
+        if coord:
+            adb_tap(int(coord[0]), int(coord[1]))
+            return True
+        template_name = f"operator-categories-{category.lower()}-icon"
+        success, _ = click_template(
+            template_name, timing_key="category_filter_switch", wait_after=False
+        )
+        return success
+
+    def _select_known_targets(self, targets: List[Tuple[str, str]]) -> None:
+        pending = OrderedDict((name, tpl) for name, tpl in targets)
+        swipes = 0
+        misses = 0
+
+        while pending:
+            screenshot = get_cached_screenshot(force_fresh=True)
+            found = {}
+            if screenshot is not None:
+                found = find_templates_in_region(
+                    screenshot,
+                    [tpl for _, tpl in pending.values()],
+                    region=WORKER_GRID_REGION,
+                    threshold=0.78,
+                )
+
+            if found:
+                misses = 0
+                for name, tpl in list(pending.items()):
+                    if tpl in found:
+                        match = found[tpl]
+                        self.logger.debug(
+                            f"Clicking '{tpl}' at ({match['x']}, {match['y']})"
+                        )
+                        adb_tap(match["x"], match["y"])
+                        static_wait("worker_selection_feedback")
+                        del pending[name]
+                if not pending:
+                    return
+                continue
+
+            if misses < 1:
+                misses += 1
+                time.sleep(0.15)
+                continue
+
+            if swipes >= WORKER_SEARCH_MAX_SWIPES:
+                break
+
             slow_swipe_left()
+            swipes += 1
+            misses = 0
+
+        for name in pending:
+            self.logger.warning(f"Failed to find {name}")
+
+    def _find_and_select_ocr_worker(self, target: str) -> bool:
+        swipes = 0
+        while True:
+            screenshot = get_cached_screenshot(force_fresh=True)
+            coords = find_text_coordinates(
+                target, screenshot=screenshot, region=WORKER_GRID_REGION
+            )
+            if coords:
+                adb_tap(coords[0][0], coords[0][1])
+                static_wait("worker_selection_feedback")
+                return True
+
+            if swipes >= WORKER_SEARCH_MAX_SWIPES:
+                break
+
+            slow_swipe_left()
+            swipes += 1
+
         return False
 
     def _select_workers(self, worker_names: Iterable[str]) -> int:
-        self._sort_workers()
-        total_retries = 0
-        
-        current_category = None
-        for worker_name in worker_names:
+        names = [n for n in worker_names if n and n != "Unknown"]
+        if not names:
+            return 0
+
+        known_groups: 'OrderedDict[str, List[Tuple[str, str]]]' = OrderedDict()
+        ocr_names: List[str] = []
+
+        for worker_name in names:
             if worker_name in WorkerConfig.WORKERS:
                 category, template_name = WorkerConfig.WORKERS[worker_name]
-                category_icon = f"operator-categories-{category.lower()}-icon"
-                
-                if category_icon != current_category:
-                    if click_template(category_icon, timing_key="category_filter_switch")[0]:
-                        current_category = category_icon
-                
-                if not self._find_and_select_worker(template_name, is_template=True):
-                    self.logger.warning(f"Failed to find {worker_name}")
+                known_groups.setdefault(category, []).append((worker_name, template_name))
             else:
-                click_template("operator-categories-all-icon")
-                current_category = None
-                if not self._find_and_select_worker(worker_name, is_template=False):
+                ocr_names.append(worker_name)
+
+        self._sort_workers()
+
+        for category, targets in known_groups.items():
+            if self._tap_category(category):
+                static_wait("category_filter_switch")
+            else:
+                self.logger.warning(f"Failed to switch to category {category}")
+            self._select_known_targets(targets)
+
+        if ocr_names:
+            click_template(
+                "operator-categories-all-icon",
+                timing_key="category_filter_switch",
+                wait_after=False,
+            )
+            static_wait("category_filter_switch")
+            for worker_name in ocr_names:
+                if not self._find_and_select_ocr_worker(worker_name):
                     self.logger.warning(f"Failed to find {worker_name} (OCR)")
-                    
-        return total_retries
+
+        return 0
 
     # --- Actions ---
+    def _confirm_workers(self) -> bool:
+        success = tap_coord("tp_workers_confirm")
+        if not success:
+            success, _ = click_template(
+                "tp-workers-confirm-button", wait_after=False, max_retries=1
+            )
+        if not success:
+            return False
+
+        return adaptive_wait(
+            "worker_confirmation_dialog",
+            lambda: is_inside_tp() and not is_workers_section_open(),
+            timeout=10,
+        )
+
     def curse(self, use_drones: bool = False) -> Tuple[bool, int]:
         start_time = time.time()
         self.logger.info("Executing CURSE")
-        
+
         with self._ensure_inside_tp() as inside:
-            if not inside: return False, 0
-            
-            self._enter_workers_section()
-            self._save_productivity_workers()
-            click_template("tp-workers-deselect-all-button")
+            if not inside:
+                return False, 0
+
+            entered, _ = self._enter_workers_section()
+            if not entered:
+                self.logger.error("Failed to open workers section")
+                return False, 0
+
+            saved, _ = self._save_productivity_workers()
+            if not saved:
+                self.logger.error("Failed to save productivity workers; aborting curse before changing workers")
+                return False, 0
+
+            if not tap_coord("tp_workers_deselect_all"):
+                click_template(
+                    "tp-workers-deselect-all-button",
+                    wait_after=False,
+                    max_retries=1,
+                )
             static_wait("worker_deselect_all")
-            
+
             self._select_workers(WorkerConfig.CURSE_WORKERS)
-            
-            s, r = click_template("tp-workers-confirm-button")
-            if s:
-                adaptive_wait("worker_confirmation_dialog", is_inside_tp)
-            else:
-                return False, r
+
+            if not self._confirm_workers():
+                self.logger.error("Failed to confirm worker selection")
+                return False, 0
 
             self.is_cursed = True
-            
+            self._stationed_tp_id = self.id
+
             if use_drones:
-                self._use_drones()
-                self._collect_orders()
+                drone_ok = self._use_drones()
+                collected = self._collect_orders(max_attempts=2) if drone_ok else False
+                if drone_ok and collected:
+                    duration = time.time() - start_time
+                    self.logger.info(f"CURSE (with drones) complete in {duration:.2f}s")
+                    return self.uncurse()
+                self.logger.warning(
+                    "Drones path did not finish order collection; falling back to normal handling"
+                )
+                if self._collect_orders(max_attempts=1):
+                    self.logger.info("Order already ready; uncursing")
+                    return self.uncurse()
+
+            if self._collect_orders(max_attempts=1):
+                self.logger.info(
+                    "Order had already finished on assignment(Cursed too close). Uncursing..."
+                )
                 duration = time.time() - start_time
-                self.logger.info(f"CURSE (with drones) complete in {duration:.2f}s")
+                self.logger.info(f"CURSE complete in {duration:.2f}s")
                 return self.uncurse()
-            else:
-                if self._collect_orders():
-                    self.logger.info("Order had already finished on assignment(Cursed too close). Uncursing...")
-                    duration = time.time() - start_time
-                    self.logger.info(f"CURSE complete in {duration:.2f}s")
-                    return self.uncurse()                                        
-                elif self._update_execution_time():
-                    self._schedule_uncurse()
-                    duration = time.time() - start_time
-                    self.logger.info(f"CURSE complete in {duration:.2f}s")
-                    return True, 0
-                else:
-                    self.logger.info("Unknown error during curse. Check debug logs.")
+
+            if self._update_execution_time():
+                self._schedule_uncurse()
+                duration = time.time() - start_time
+                self.logger.info(f"CURSE complete in {duration:.2f}s")
+                return True, 0
+
+            self.logger.warning("Could not read order timer after curse; attempting recovery")
+            if self._collect_orders(max_attempts=2):
+                return self.uncurse()
+
+            self.logger.info("Unknown error during curse. Restoring workers...")
+            return self.uncurse()
         return False, 0
 
     def uncurse(self) -> Tuple[bool, int]:
         start_time = time.time()
         self.logger.info("Executing UNCURSE")
-        
+
         with self._ensure_inside_tp() as inside:
-            if not inside: return False, 0
-            
-            self._enter_workers_section()
-            click_template("tp-workers-deselect-all-button")
-            static_wait("worker_deselect_all")
-            
+            if not inside:
+                return False, 0
+
             if not self.productivity_workers:
-                self.logger.warning("No saved workers!")
-            
+                self.logger.error("No saved workers; aborting uncurse to avoid clearing trading post")
+                return False, 0
+
+            entered, _ = self._enter_workers_section()
+            if not entered:
+                self.logger.error("Failed to open workers section")
+                return False, 0
+
+            if not tap_coord("tp_workers_deselect_all"):
+                click_template(
+                    "tp-workers-deselect-all-button",
+                    wait_after=False,
+                    max_retries=1,
+                )
+            static_wait("worker_deselect_all")
+
             self._select_workers(self.productivity_workers)
-            self.productivity_workers = []
-            
-            s, r = click_template("tp-workers-confirm-button")
-            if s:
-                adaptive_wait("worker_confirmation_dialog", is_inside_tp)
-            else:
-                return False, r
+
+            if not self._confirm_workers():
+                self.logger.error("Failed to confirm worker selection")
+                return False, 0
 
             self.is_cursed = False
-            
+            self._stationed_tp_id = self.id
+
+            # If the order completed while we waited inside, collect it now to start the next one
+            self._collect_orders(max_attempts=2)
+
             if self._update_execution_time():
                 self._schedule_curse()
                 duration = time.time() - start_time
                 self.logger.info(f"UNCURSE complete in {duration:.2f}s")
                 return True, 0
+
+            self.logger.error("Failed to read next order timer after uncurse")
         return False, 0
 
-    def _use_drones(self):
+    def _use_drones(self) -> bool:
         def is_tp_order_ready():
-            s = get_cached_screenshot(force_fresh=True)
-            return bool(find_template_in_image(s, "tp-order-ready-to-deliver"))
+            screenshot = get_cached_screenshot()
+            if screenshot is None:
+                return False
+            return template_present(screenshot, "tp-order-ready-to-deliver")
 
-        if click_template("tp-use-drones-icon")[0]:
-            click_template("tp-use-drones-max-icon", timing_key="drone_interface_load")
-            click_template("tp-use-drones-confirm-button", timing_key="drone_interface_load")
-            adaptive_wait("drone_animation", is_tp_order_ready)
+        success, _ = click_template(
+            "tp-use-drones-icon", max_retries=2, wait_after=False
+        )
+        if not success:
+            return False
 
-    def _collect_orders(self) -> bool:
+        success, _ = click_template(
+            "tp-use-drones-max-icon",
+            max_retries=2,
+            timing_key="drone_interface_load",
+            wait_after=False,
+        )
+        if not success:
+            return False
+
+        success, _ = click_template(
+            "tp-use-drones-confirm-button",
+            max_retries=2,
+            timing_key="drone_interface_load",
+            wait_after=False,
+        )
+        if not success:
+            return False
+
+        return adaptive_wait("drone_animation", is_tp_order_ready, timeout=12)
+
+    def _collect_orders(self, max_attempts: int = 2) -> bool:
         """
-        Checks for order and collects it. 
+        Checks for order and collects it.
         Returns True if an order was actually collected.
         """
-        success, _ = click_template(
-            "tp-order-ready-to-deliver", 
-            max_retries=1, 
-            timing_key="order_check"
-        )
-        
-        if success:
-            static_wait("order_collection_animation")
-            return True
+        for attempt in range(max_attempts):
+            screenshot = get_cached_screenshot(force_fresh=(attempt > 0))
+            if screenshot is not None:
+                match = find_best_match(screenshot, "tp-order-ready-to-deliver", 0.8)
+                if match:
+                    self.logger.debug(
+                        f"Clicking 'tp-order-ready-to-deliver' at ({match['x']}, {match['y']})"
+                    )
+                    adb_tap(match["x"], match["y"])
+                    static_wait("order_collection_animation")
+                    return True
+
+            if attempt + 1 < max_attempts:
+                time.sleep(0.2)
+
         return False
 
     # --- Protocol ---
     @classmethod
+    def _has_conflict(cls, tp: 'TradingPost', task_time: float) -> bool:
+        horizon = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)
+        for event_time, _, other_tp, _ in list(cls._curse_uncurse_queue):
+            if other_tp.id == tp.id:
+                continue
+            if task_time < event_time <= task_time + horizon:
+                return True
+        return False
+
+    @classmethod
+    def _should_validate_idle(cls, now: float, wake_time: float) -> bool:
+        if wake_time - now < LOGIN_VALIDATION_MIN_LEAD:
+            return False
+        if cls._last_validation_time <= 0:
+            return True
+        return (now - cls._last_validation_time) >= LOGIN_VALIDATION_INTERVAL
+
+    @classmethod
     def initiate_cursing_protocol(cls):
-        logger.info(f"Protocol Started: Buffer={CURSE_EXECUTION_BUFFER}s, Conflict Threshold={CURSE_CONFLICT_THRESHOLD}s")
-        last_successful_action_time = 0
+        logger.info(
+            f"Protocol Started: Buffer={CURSE_EXECUTION_BUFFER}s, Preelay={CURSE_PRELAY}s, "
+            f"Conflict Threshold={CURSE_CONFLICT_THRESHOLD}s, StayInsideTP={STAY_INSIDE_TP}"
+        )
+        cls._last_validation_time = 0.0
+
         while True:
+            current_event = None
             try:
                 if not cls._curse_uncurse_queue:
                     logger.info("Queue empty, checking in 60s...")
                     time.sleep(60)
                     continue
-                
+
+                task_time, _, tp, is_curse = cls._curse_uncurse_queue[0]
                 now = time.time()
-                task_time, tp, is_curse = cls._curse_uncurse_queue[0]
-                
-                if task_time - now <= CURSE_EXECUTION_BUFFER:
-                    heapq.heappop(cls._curse_uncurse_queue)
-                    
-                    use_drones = False
-                    if is_curse and cls._curse_uncurse_queue:
-                        next_time = cls._curse_uncurse_queue[0][0]
-                        if 0 < (next_time - task_time) <= CURSE_CONFLICT_THRESHOLD:
-                            logger.info(f"Conflict detected for TP {tp.id}, using drones.")
-                            use_drones = True
-                    
-                    if is_curse:
-                        if (now - last_successful_action_time) > CURSE_CONFLICT_THRESHOLD:
+                wake_time = task_time - CURSE_EXECUTION_BUFFER
+
+                if now < wake_time:
+                    sleep_time = wake_time - now
+                    if cls._should_validate_idle(now, wake_time):
+                        logger.info("Running idle login session validation...")
+                        try:
                             validate_login_session()
+                        except Exception as e:
+                            logger.error(f"Idle login validation failed: {e}", exc_info=True)
+                        cls._last_validation_time = time.time()
+                        # Validation navigates to home and closes the inbox
+                        cls._stationed_tp_id = None
+                        continue
+
+                    ist, rem = get_ist_time_and_remaining(task_time)
+                    type_str = "CURSE" if is_curse else "UNCURSE"
+                    logger.info(f"Next: TP {tp.id} {type_str} at {ist}. Sleeping {sleep_time:.1f}s")
+                    time.sleep(sleep_time)
+                    continue
+
+                current_event = heapq.heappop(cls._curse_uncurse_queue)
+
+                if is_curse:
+                    if is_login_expired():
+                        logger.warning("Login expired prompt detected before curse; logging in...")
+                        if perform_login():
+                            cls._last_validation_time = time.time()
+                            cls._stationed_tp_id = None
                         else:
-                            logger.info("Skipping login validation (Active session detected)")
-                        reach_base_left_side()
-                        tp.curse(use_drones)
-                    else:
-                        reach_base_left_side()
-                        wait = max(0, task_time - time.time())
-                        if wait > 0: time.sleep(wait)
-                        tp.uncurse()
-                    last_successful_action_time = time.time()
+                            logger.error("Login recovery failed; scheduling retry")
+                            tp._schedule_retry(True, delay=30)
+                            current_event = None
+                            continue
+
+                    use_drones = cls._has_conflict(tp, task_time)
+                    if use_drones:
+                        logger.info(f"Conflict detected for TP {tp.id}, using drones.")
+
+                    success, _ = tp.curse(use_drones)
+                    if not success:
+                        logger.warning(f"TP {tp.id} CURSE failed; scheduling retry")
+                        tp._schedule_retry(True, delay=15)
                 else:
-                    sleep_time = task_time - now - CURSE_EXECUTION_BUFFER
-                    if sleep_time > 0:
-                        ist, rem = get_ist_time_and_remaining(task_time)
-                        type_str = "CURSE" if is_curse else "UNCURSE"
-                        logger.info(f"Next: TP {tp.id} {type_str} at {ist}. Sleeping {sleep_time:.1f}s")
-                        time.sleep(sleep_time)
+                    if is_login_expired():
+                        logger.warning("Login expired prompt detected before uncurse; logging in...")
+                        if perform_login():
+                            cls._last_validation_time = time.time()
+                            cls._stationed_tp_id = None
+                        else:
+                            logger.error("Login recovery failed; scheduling retry")
+                            tp._schedule_retry(False, delay=30)
+                            current_event = None
+                            continue
+
+                    if STAY_INSIDE_TP:
+                        if not tp._is_inside_this_tp():
+                            cls._stationed_tp_id = None
+                            reach_base_left_side()
+                            if not tp.ensure_inside():
+                                logger.warning(f"TP {tp.id} UNCURSE pre-entry failed")
+                    else:
+                        cls._stationed_tp_id = None
+                        reach_base_left_side()
+
+                    wait = task_time - time.time()
+                    if wait > 0:
+                        logger.debug(f"Waiting {wait:.1f}s before uncurse TP {tp.id}")
+                        time.sleep(wait)
+
+                    success, _ = tp.uncurse()
+                    if not success:
+                        logger.warning(f"TP {tp.id} UNCURSE failed; scheduling retry")
+                        tp._schedule_retry(False, delay=15)
+
+                current_event = None
+
             except Exception as e:
                 logger.error(f"Protocol Error: {e}", exc_info=True)
-                last_successful_action_time = 0
+                if current_event is not None:
+                    try:
+                        _, _, failed_tp, failed_is_curse = current_event
+                        already_queued = any(
+                            event[2].id == failed_tp.id
+                            for event in cls._curse_uncurse_queue
+                        )
+                        if not already_queued:
+                            failed_tp._schedule_retry(failed_is_curse, delay=20)
+                    except Exception as schedule_error:
+                        logger.error(f"Failed to schedule retry: {schedule_error}")
+
                 try:
                     logger.info("Attempting session recovery...")
+                    cls._stationed_tp_id = None
                     if validate_login_session():
                         logger.info("Session recovered. Resuming protocol immediately.")
-                        continue 
+                    cls._last_validation_time = time.time()
                 except Exception as recovery_error:
                     logger.error(f"Recovery failed: {recovery_error}")
-                time.sleep(60)
+                time.sleep(5)
+
 
 def handle_trading_posts():
     reach_base_left_side()
     tps = find_trading_posts()
     for i, match in enumerate(tps):
-        TradingPost(match["x"], match["y"], i+1)
+        TradingPost(match["x"], match["y"], i + 1)
+        TradingPost._stationed_tp_id = None
         reach_base()
     TradingPost.initiate_cursing_protocol()

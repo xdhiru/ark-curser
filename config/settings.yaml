@@ -11,8 +11,16 @@ use_gpu: false
 # Fine-tunable static Values 
 
 # TP Interaction Delays (in seconds)
-curse_execution_buffer: 60
+# Total lead before an order completes = curse_execution_buffer + curse_prelay.
+# The swap now takes ~6-12s, so 20s lead places curse workers ~8-14s before completion.
+curse_execution_buffer: 15
 curse_conflict_threshold: 240
+curse_prelay: 5          # Scheduled curse is this many seconds before order completion (plus buffer)
+uncurse_delay: 10         # Swap regular workers back this many seconds after the order completes
+stay_inside_tp: true      # Keep the bot inside the trading post between curse and uncurse
+login_validation_interval: 1800  # Validate login session at most once per this many seconds
+login_validation_min_lead: 25    # Only do idle validation if at least this many seconds remain before the critical window
+worker_search_max_swipes: 6      # Max worker-list swipes when searching for an operator
 
 # Logs auto-deletion
 logging:
@@ -25,6 +33,7 @@ adaptive_waits:
   aggressiveness: 0.7  # 0.0 (conservative) to 1.0 (aggressive)
   save_file: "config/adaptive_waits.pkl"
   max_retries: 15  # Maximum retries for timing-related failures
+  action_max_retries: 3  # Fail-fast retry cap for click/template actions
 
 # Screen Coordinates for various Trading Post Operations at 1080p resolution
 screen_coordinates:
@@ -38,3 +47,28 @@ screen_coordinates:
   dorm3_info_region: [750, 760]
   dorm4_info_region: [750, 1000]
   factory_workers_entry_button: [485, 965]
+
+  # Fixed-position buttons (direct taps, no template matching)
+  back_button: [67, 60]
+  base_icon: [1470, 907]
+  home_inbox_icon: [292, 59]
+  inbox_back_button: [79, 67]
+  tp_entry_arrow: [790, 840]
+  tp_workers_deselect_all: [761, 1017]
+  tp_workers_confirm: [1653, 1017]
+  worker_sort_trust: [1487, 61]
+  worker_sort_skill: [1204, 61]
+
+  # Operator class icons on the right edge of the worker screen
+  operator_category_icons:
+    vanguard: [1857, 221]
+    guard: [1857, 334]
+    defender: [1857, 447]
+    sniper: [1857, 559]
+    caster: [1857, 673]
+    medic: [1857, 785]
+    supporter: [1857, 898]
+    specialist: [1857, 1011]
+
+  # Region containing the scrollable operator grid (used to restrict template/OCR matching)
+  worker_grid_region: [700, 230, 1840, 1040]
