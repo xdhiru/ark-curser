@@ -139,6 +139,16 @@ def adb_swipe(x1, y1, x2, y2, duration=300):
     clear_screenshot_cache()
 
 
+def adb_back_key():
+    """Send Android BACK key (closes panels/dialogs)."""
+    logger.debug("Pressing BACK key")
+    adb_run(
+        [ADB_PATH, "-s", DEVICE_IP, "shell", "input", "keyevent", "4"],
+        capture_output=False,
+    )
+    clear_screenshot_cache()
+
+
 # --- Optimized Swipes ---
 def swipe_left():
     logger.debug("Swiping left")

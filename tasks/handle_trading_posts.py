@@ -27,7 +27,7 @@ from utils.ocr import (
     find_text_coordinates,
     resolve_known_text,
 )
-from utils.adb import adb_tap, get_cached_screenshot, slow_swipe_left
+from utils.adb import adb_tap, adb_back_key, get_cached_screenshot, slow_swipe_left
 from utils.logger import logger
 from utils.time_helper import get_ist_time_and_remaining
 from utils.vision import (
@@ -115,9 +115,9 @@ class TradingPost:
 
     # --- Navigation ---
     def _is_inside_this_tp(self) -> bool:
-        if self._stationed_tp_id is not None and self._stationed_tp_id != self.id:
-            return False
-        return is_inside_tp() or is_workers_section_open()
+        return TradingPost._stationed_tp_id == self.id and (
+            is_inside_tp() or is_workers_section_open()
+        )
 
     def ensure_inside(self) -> bool:
         with self._ensure_inside_tp() as ready:
@@ -129,16 +129,25 @@ class TradingPost:
             yield True
             return
 
-        reach_base_left_side()
+        # Operator panel doesn't respond to the back arrow; close it first
+        if is_workers_section_open():
+            adb_back_key()
+            static_wait("post_click_wait")
+
+        if not reach_base_left_side():
+            self.logger.error(f"Failed to navigate to base. Screen: {describe_screen()}")
+            yield False
+            return
+
         for _ in range(3):
             if self._enter_trading_post():
                 if adaptive_wait("tp_interior_load", is_inside_tp, timeout=10):
-                    self._stationed_tp_id = self.id
+                    TradingPost._stationed_tp_id = self.id
                     yield True
                     return
                 logger.debug("Inside template did not appear after entering, retrying entry")
 
-        self._stationed_tp_id = None
+        TradingPost._stationed_tp_id = None
         self.logger.error(f"Failed to confirm entry. Screen: {describe_screen()}")
         yield False
 
@@ -163,14 +172,14 @@ class TradingPost:
                         break
                     if template_present(screenshot, "check-if-inside-tp"):
                         # Entered directly (handled by caller's adaptive wait as well)
-                        self._stationed_tp_id = self.id
+                        TradingPost._stationed_tp_id = self.id
                         return True
                 time.sleep(0.1)
 
             if arrow:
                 logger.debug(f"Clicking 'tp-entry-arrow' at ({arrow['x']}, {arrow['y']})")
                 adb_tap(arrow["x"], arrow["y"])
-                self._stationed_tp_id = self.id
+                TradingPost._stationed_tp_id = self.id
                 return True
 
             self.logger.info(
@@ -343,7 +352,7 @@ class TradingPost:
             if screenshot is not None:
                 found = find_templates_in_region(
                     screenshot,
-                    [tpl for _, tpl in pending.values()],
+                    list(pending.values()),
                     region=WORKER_GRID_REGION,
                     threshold=0.78,
                 )
@@ -484,7 +493,7 @@ class TradingPost:
                 return False, 0
 
             self.is_cursed = True
-            self._stationed_tp_id = self.id
+            TradingPost._stationed_tp_id = self.id
 
             if use_drones:
                 drone_ok = self._use_drones()
@@ -554,7 +563,7 @@ class TradingPost:
                 return False, 0
 
             self.is_cursed = False
-            self._stationed_tp_id = self.id
+            TradingPost._stationed_tp_id = self.id
 
             # If the order completed while we waited inside, collect it now to start the next one
             self._collect_orders(max_attempts=2)
@@ -754,6 +763,9 @@ class TradingPost:
                 try:
                     logger.info("Attempting session recovery...")
                     cls._stationed_tp_id = None
+                    if is_workers_section_open():
+                        adb_back_key()
+                        static_wait("post_click_wait")
                     if validate_login_session():
                         logger.info("Session recovered. Resuming protocol immediately.")
                     cls._last_validation_time = time.time()

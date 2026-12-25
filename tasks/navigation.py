@@ -2,7 +2,7 @@
 Navigation utilities with adaptive wait optimization.
 """
 
-from utils.adb import adb_tap, swipe_right, get_cached_screenshot
+from utils.adb import adb_tap, adb_back_key, swipe_right, get_cached_screenshot
 from utils.vision import (
     find_template_in_image,
     find_best_match,
@@ -107,6 +107,14 @@ def is_login_expired() -> bool:
     return template_present(screenshot, "login-expired-prompt")
 
 
+def is_login_screen() -> bool:
+    """Check if the game title/login screen is showing."""
+    screenshot = get_cached_screenshot()
+    if screenshot is None:
+        return False
+    return template_present(screenshot, "login-start-button")
+
+
 def open_inbox() -> bool:
     """Opens inbox from home screen."""
     if not reach_home_screen():
@@ -133,11 +141,12 @@ def perform_login() -> bool:
     """
     logger.info("Performing login sequence...")
 
-    click_template(
-        "login-expired-prompt-confirmation",
-        timing_key="error_confirm_click",
-        max_retries=1,
-    )
+    if is_login_expired():
+        click_template(
+            "login-expired-prompt-confirmation",
+            timing_key="error_confirm_click",
+            max_retries=1,
+        )
 
     if not click_template("login-start-button", timing_key="login_start_click")[0]:
         logger.error("Failed to find Login Start button. Cannot proceed.")
@@ -158,12 +167,15 @@ def validate_login_session() -> bool:
     """
     logger.debug("Validating login session...")
 
-    # Fast path: popup already visible on the current screen
-    if is_login_expired():
+    # Fast path: popup or title screen already visible on the current screen
+    if is_login_expired() or is_login_screen():
         return perform_login()
 
     if not open_inbox():
-        return perform_login()
+        if is_login_expired() or is_login_screen():
+            return perform_login()
+        logger.error("Could not reach home screen to validate session")
+        return False
 
     if is_login_expired():
         return perform_login()
@@ -185,6 +197,11 @@ def validate_login_session() -> bool:
 
 def reach_home_screen(max_attempts: int = 15) -> bool:
     logger.debug("Navigating to home screen")
+
+    # An open operator panel doesn't respond to the back arrow; close it first
+    if is_workers_section_open():
+        adb_back_key()
+        static_wait("post_click_wait")
 
     for _ in range(max_attempts):
         if is_home_screen():
