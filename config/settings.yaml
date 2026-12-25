@@ -11,11 +11,12 @@ use_gpu: false
 # Fine-tunable static Values 
 
 # TP Interaction Delays (in seconds)
-# Total lead before an order completes = curse_execution_buffer + curse_prelay.
-# The swap now takes ~6-12s, so 20s lead places curse workers ~8-14s before completion.
-curse_execution_buffer: 15
+# Actual curse start = execution_time - curse_prelay - curse_execution_buffer.
+# With 60 + 40, swapping starts 100s before the order completes, leaving enough
+# room for navigation + operator selection before the timer expires.
+curse_execution_buffer: 60
 curse_conflict_threshold: 240
-curse_prelay: 5          # Scheduled curse is this many seconds before order completion (plus buffer)
+curse_prelay: 40          # Swap curse workers in this many seconds before the order completes
 uncurse_delay: 10         # Swap regular workers back this many seconds after the order completes
 stay_inside_tp: true      # Keep the bot inside the trading post between curse and uncurse
 login_validation_interval: 1800  # Validate login session at most once per this many seconds
