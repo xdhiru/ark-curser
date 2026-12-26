@@ -46,6 +46,7 @@ CURSE_EXECUTION_BUFFER = 2 if TESTING else float(get_config_value('curse_executi
 CURSE_CONFLICT_THRESHOLD = float(get_config_value('curse_conflict_threshold', 240))
 CURSE_PRELAY = float(get_config_value('curse_prelay', 10))
 UNCURSE_DELAY = float(get_config_value('uncurse_delay', 10))
+CURSE_CLUSTER_WINDOW = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)
 STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
 LOGIN_VALIDATION_INTERVAL = float(get_config_value('login_validation_interval', 1800))
 LOGIN_VALIDATION_MIN_LEAD = float(get_config_value('login_validation_min_lead', 45))
@@ -99,6 +100,7 @@ class TradingPost:
     _seq_counter = 0
     _stationed_tp_id = None
     _last_validation_time = 0.0
+    _last_validated_event_time = 0.0
 
     def __init__(self, x: int, y: int, tp_id: int):
         self.x = x
@@ -651,7 +653,7 @@ class TradingPost:
     # --- Protocol ---
     @classmethod
     def _has_conflict(cls, tp: 'TradingPost', task_time: float) -> bool:
-        horizon = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)
+        horizon = CURSE_CLUSTER_WINDOW
         for event_time, _, other_tp, _ in list(cls._curse_uncurse_queue):
             if other_tp.id == tp.id:
                 continue
@@ -660,10 +662,23 @@ class TradingPost:
         return False
 
     @classmethod
-    def _should_validate_idle(cls, now: float, wake_time: float, is_curse: bool) -> bool:
+    def _is_in_validated_group(cls, event_time: float) -> bool:
+        """True when this event belongs to a close-timer TP cluster whose
+        first event was already preceded by a login validation."""
+        return (
+            cls._last_validated_event_time > 0
+            and abs(event_time - cls._last_validated_event_time) <= CURSE_CLUSTER_WINDOW
+        )
+
+    @classmethod
+    def _should_validate_idle(
+        cls, now: float, wake_time: float, is_curse: bool, event_time: float
+    ) -> bool:
         # Idle validation belongs before curses (when the session needs to be
         # known-good for the critical swap), not between curse and uncurse.
         if not is_curse:
+            return False
+        if cls._is_in_validated_group(event_time):
             return False
         if wake_time - now < LOGIN_VALIDATION_MIN_LEAD:
             return False
@@ -678,6 +693,7 @@ class TradingPost:
             f"Conflict Threshold={CURSE_CONFLICT_THRESHOLD}s, StayInsideTP={STAY_INSIDE_TP}"
         )
         cls._last_validation_time = 0.0
+        cls._last_validated_event_time = 0.0
 
         while True:
             current_event = None
@@ -693,13 +709,14 @@ class TradingPost:
 
                 if now < wake_time:
                     sleep_time = wake_time - now
-                    if cls._should_validate_idle(now, wake_time, is_curse):
+                    if cls._should_validate_idle(now, wake_time, is_curse, task_time):
                         logger.info("Running idle login session validation...")
                         try:
                             validate_login_session()
                         except Exception as e:
                             logger.error(f"Idle login validation failed: {e}", exc_info=True)
                         cls._last_validation_time = time.time()
+                        cls._last_validated_event_time = task_time
                         # Validation navigates to home and closes the inbox
                         cls._stationed_tp_id = None
                         continue
@@ -707,7 +724,11 @@ class TradingPost:
                     # Sleep in chunks until the next validation is due so a
                     # long gap before a CURSE doesn't skip validation until
                     # after the curse completes.
-                    if is_curse and cls._last_validation_time > 0:
+                    if (
+                        is_curse
+                        and not cls._is_in_validated_group(task_time)
+                        and cls._last_validation_time > 0
+                    ):
                         validation_due = cls._last_validation_time + LOGIN_VALIDATION_INTERVAL
                         until_due = validation_due - now
                         if 0 < until_due < sleep_time:
