@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 from typing import Optional, List, Tuple, Iterable
 from difflib import SequenceMatcher
+from pathlib import Path
 from utils.config_loader import get_config_value
 from utils.adb import get_cached_screenshot
 from utils.logger import logger
@@ -15,6 +16,12 @@ from utils.logger import logger
 # Init Reader lazily
 USE_GPU = get_config_value("use_gpu", False)
 _reader = None
+
+# Timer digit templates (fixed-font digits captured from the order timer)
+_TIMER_DIGIT_DIR = Path(__file__).resolve().parents[1] / "Templates"
+_TIMER_DIGIT_SIZE = (20, 28)
+_TIMER_DIGIT_MIN_SCORE = 0.55
+_DIGIT_TEMPLATES: dict = {}
 
 # Regex
 _DIGITS = re.compile(r'[^0-9]')
@@ -81,6 +88,92 @@ def get_ocr_reader():
     return _reader
 
 
+def _parse_hhmmss(text: str) -> Optional[int]:
+    if len(text) != 6:
+        return None
+    try:
+        h, m, s = int(text[:2]), int(text[2:4]), int(text[4:6])
+    except ValueError:
+        return None
+    if not (0 <= h < 24 and 0 <= m < 60 and 0 <= s < 60):
+        return None
+    total = h * 3600 + m * 60 + s
+    # 00:00:00 usually means an OCR misread / transition frame, not a fresh order
+    if total <= 0:
+        return None
+    return total
+
+
+def _load_timer_digit_templates() -> dict:
+    if _DIGIT_TEMPLATES:
+        return _DIGIT_TEMPLATES
+    for digit in range(10):
+        path = _TIMER_DIGIT_DIR / f"timer-digit-{digit}.png"
+        if not path.exists():
+            logger.warning(f"Timer digit template missing: {path}")
+            continue
+        img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            continue
+        tpl = cv2.resize(img, _TIMER_DIGIT_SIZE, interpolation=cv2.INTER_AREA)
+        _DIGIT_TEMPLATES[str(digit)] = tpl.astype(np.float32) / 255.0
+    return _DIGIT_TEMPLATES
+
+
+def _normalize_digit_glyph(glyph: np.ndarray) -> np.ndarray:
+    resized = cv2.resize(glyph, _TIMER_DIGIT_SIZE, interpolation=cv2.INTER_AREA).astype(np.float32)
+    return (resized - resized.min()) / (resized.max() - resized.min() + 1e-6)
+
+
+def _read_timer_with_digit_templates(crop: np.ndarray) -> Optional[int]:
+    """Read the fixed-font order timer by matching digit templates.
+
+    Segmentation uses connected components on bright glyphs; merged adjacent
+    digits (e.g. "44") are split at the midpoint. Returns None so the caller
+    can fall back to EasyOCR if the layout is unfamiliar.
+    """
+    templates = _load_timer_digit_templates()
+    if len(templates) != 10 or crop.size == 0:
+        return None
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    mask = (gray > 115).astype(np.uint8) * 255
+    num, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+
+    glyphs: List[Tuple[int, np.ndarray]] = []
+    for idx in range(1, num):
+        x, y, w, h, area = stats[idx]
+        if not (15 <= h <= 28 and 4 <= w <= 45 and area >= 15):
+            continue
+        x, y, w, h = int(x), int(y), int(w), int(h)
+        if w > 22:
+            mid = x + w // 2
+            glyphs.append((x, gray[y:y + h, x:mid]))
+            glyphs.append((mid, gray[y:y + h, mid:x + w]))
+        else:
+            glyphs.append((x, gray[y:y + h, x:x + w]))
+
+    if len(glyphs) != 6:
+        return None
+
+    glyphs.sort(key=lambda item: item[0])
+    digits = []
+    for _, glyph in glyphs:
+        norm = _normalize_digit_glyph(glyph).ravel()
+        best_digit = None
+        best_score = -1.0
+        for digit, tpl in templates.items():
+            score = float(np.corrcoef(norm, tpl.ravel())[0, 1])
+            if np.isfinite(score) and score > best_score:
+                best_score = score
+                best_digit = digit
+        if best_digit is None or best_score < _TIMER_DIGIT_MIN_SCORE:
+            return None
+        digits.append(best_digit)
+
+    return _parse_hhmmss("".join(digits))
+
+
 def read_timer_from_region(
     x1: int, y1: int, x2: int, y2: int,
     screenshot: Optional[np.ndarray] = None,
@@ -94,6 +187,14 @@ def read_timer_from_region(
     if crop.size == 0:
         return None
 
+    # Fast path: fixed-font digit template matching (no EasyOCR init/torch cost)
+    try:
+        fast_timer = _read_timer_with_digit_templates(crop)
+    except Exception:
+        fast_timer = None
+    if fast_timer is not None:
+        return fast_timer
+
     reader = get_ocr_reader()
     result = reader.readtext(
         _tight_text_crop(crop),
@@ -105,22 +206,7 @@ def read_timer_from_region(
     )
 
     text = _DIGITS.sub('', "".join(result))
-    if len(text) != 6:
-        return None
-
-    try:
-        h, m, s = int(text[:2]), int(text[2:4]), int(text[4:6])
-    except ValueError:
-        return None
-
-    if not (0 <= h < 24 and 0 <= m < 60 and 0 <= s < 60):
-        return None
-
-    total = h * 3600 + m * 60 + s
-    # 00:00:00 usually means an OCR misread / transition frame, not a fresh order
-    if total <= 0:
-        return None
-    return total
+    return _parse_hhmmss(text)
 
 
 def read_text_from_image(

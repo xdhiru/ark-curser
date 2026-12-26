@@ -78,3 +78,25 @@ Recorded while navigating the live emulator (2026-12-26) to capture Rosmontis an
 9. **State checks are already ROI-fast**
    - `is_inside_tp` / confirm / deselect ROI checks work and are ~1ms; keep using cached frames and
      invalidating cache on input.
+
+## Triage: direct optimization vs UI/UX edge-case protection
+
+Applied as direct optimizations:
+- **#1 Widen worker grid region**: `worker_grid_region` now starts at `x=590` so clipped first-column
+  name labels (e.g. Rosmontis at x=623) are matched.
+- **#2 Batch visible worker taps**: `_select_known_targets` taps all visible target templates from
+  one screenshot, waits once, then scrolls without extra verification captures.
+- **#3 Remove redundant Trust sort click**: `_sort_workers` only clicks the final Skill sort (same
+  final ordering, one fewer tap/wait).
+- **#7 Timer digit templates**: `read_timer_from_region` now matches fixed-font `timer-digit-*.png`
+  templates (~3ms, no EasyOCR init) over the tight timer crop, with EasyOCR fallback if layout is
+  unfamiliar.
+
+Kept as-is (protects UI/UX edge cases):
+- **#4 Fixed waits** around worker entry / category switching / deselect (transition/animation guards).
+- **#5 `reach_base_left_side` swipes** (base pan/zoom/left-side positioning handling).
+- **#6 `_enter_trading_post` retry poll** (handles order-ready collection-on-tap and preview-dialog
+  variants).
+- **#8 Android BACK shortcuts beyond existing worker-panel close** (avoid changing navigation
+  semantics/recovery paths).
+- **#9 Cached ROI state checks** already in place.

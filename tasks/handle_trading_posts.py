@@ -50,7 +50,7 @@ STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
 LOGIN_VALIDATION_INTERVAL = float(get_config_value('login_validation_interval', 1800))
 LOGIN_VALIDATION_MIN_LEAD = float(get_config_value('login_validation_min_lead', 45))
 WORKER_SEARCH_MAX_SWIPES = int(get_config_value('worker_search_max_swipes', 6))
-WORKER_GRID_REGION = tuple(SCREEN_COORDS.get('worker_grid_region', [700, 230, 1840, 1040]))
+WORKER_GRID_REGION = tuple(SCREEN_COORDS.get('worker_grid_region', [590, 230, 1830, 1040]))
 
 
 class WorkerConfig:
@@ -320,14 +320,8 @@ class TradingPost:
         return True, 0
 
     def _sort_workers(self):
-        if not tap_coord("worker_sort_trust"):
-            click_template(
-                "worker-list-sort-by-trust",
-                timing_key="worker_list_ready",
-                wait_after=False,
-            )
-        static_wait("worker_list_ready")
-
+        # Only the last sort tab determines ordering. Tapping Trust and then Skill
+        # was redundant: the final state is the same Skill sort, minus one tap/wait.
         if not tap_coord("worker_sort_skill"):
             click_template(
                 "worker-list-sort-by-skill",
@@ -366,17 +360,32 @@ class TradingPost:
 
             if found:
                 misses = 0
+                tapped_any = False
                 for name, tpl in list(pending.items()):
-                    if tpl in found:
-                        match = found[tpl]
-                        self.logger.debug(
-                            f"Clicking '{tpl}' at ({match['x']}, {match['y']})"
-                        )
-                        adb_tap(match["x"], match["y"])
-                        static_wait("worker_selection_feedback")
-                        del pending[name]
+                    if tpl not in found:
+                        continue
+                    match = found[tpl]
+                    self.logger.debug(
+                        f"Clicking '{tpl}' at ({match['x']}, {match['y']})"
+                    )
+                    adb_tap(match["x"], match["y"])
+                    del pending[name]
+                    tapped_any = True
+                    # Small gap only while another visible target is about to be tapped.
+                    if pending and any(t in found for t in pending.values()):
+                        time.sleep(0.1)
+
+                if tapped_any:
+                    static_wait("worker_selection_feedback")
                 if not pending:
                     return
+
+                # Selection doesn't move the grid; skip the extra verification frame
+                # and scroll straight to the next page for remaining targets.
+                if swipes >= WORKER_SEARCH_MAX_SWIPES:
+                    break
+                slow_swipe_left()
+                swipes += 1
                 continue
 
             if misses < 1:

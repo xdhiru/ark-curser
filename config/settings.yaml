@@ -40,7 +40,8 @@ adaptive_waits:
 
 # Screen Coordinates for various Trading Post Operations at 1080p resolution
 screen_coordinates:
-  order_timer_scan_region: [450, 450, 1000, 600]
+  # Tight crop around the circular order timer digits (used by digit-template reader + OCR fallback)
+  order_timer_scan_region: [480, 500, 660, 555]
   tp_workers_entry_button: [485, 965]
   productivity_worker_1_region: [630, 485, 825, 525]
   productivity_worker_2_region: [630, 910, 825, 950]
@@ -74,4 +75,7 @@ screen_coordinates:
     specialist: [1857, 1011]
 
   # Region containing the scrollable operator grid (used to restrict template/OCR matching)
-  worker_grid_region: [700, 230, 1840, 1040]
+  # Left edge must start before the partially-clipped first column (~x=590) so
+  # left-aligned name labels (e.g. x=623) are still matched; right edge stops
+  # before the category-icon sidebar.
+  worker_grid_region: [590, 230, 1830, 1040]
