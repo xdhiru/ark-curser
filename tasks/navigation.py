@@ -400,7 +400,7 @@ def wait_for_template(
     template_name: str,
     timeout: int = 40,
     threshold: float = 0.8,
-    check_interval: float = 0.15,
+    check_interval: float = 0.05,
     region: Optional[Tuple[int, int, int, int]] = None,
     post_wait: bool = True,
 ) -> Optional[Dict]:

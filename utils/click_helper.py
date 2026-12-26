@@ -18,7 +18,7 @@ def static_wait(wait_type: str, min_wait: float = 0.05) -> float:
 def wait_until(
     validator_func: Callable[[], bool],
     timeout: float = 10.0,
-    poll_interval: float = 0.15,
+    poll_interval: float = 0.05,
     description: str = "condition",
 ) -> bool:
     """Closed-loop poll without adaptive-wait bookkeeping."""
@@ -37,7 +37,7 @@ def adaptive_wait(
     wait_type: str,
     validator_func: Callable[[], bool],
     timeout: float = 20.0,
-    poll_frequency: float = 0.15,
+    poll_frequency: float = 0.05,
     initial_wait: float = 0.0,
 ) -> bool:
     """Waits dynamically using a validator function (Closed-loop polling)."""

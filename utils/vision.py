@@ -19,6 +19,10 @@ _CACHE = {}
 _MISSING_TEMPLATES = set()
 # Cache the grayscale version of the current screenshot (avoids re-converting for every match)
 _GRAY_CACHE = [None, None]
+# Remember where a template was last found so repeated state checks can use a tiny ROI.
+_MATCH_HINTS: Dict[str, Tuple[int, int]] = {}
+_HINT_MARGIN_X = 80
+_HINT_MARGIN_Y = 60
 
 
 def _load_template(name: str) -> Optional[np.ndarray]:
@@ -89,19 +93,50 @@ def find_best_match(
     name: str,
     threshold: float = 0.8,
     region: Optional[Tuple[int, int, int, int]] = None,
+    use_roi_hint: bool = True,
 ) -> Optional[Dict]:
-    """Find the single best match for a template (fast path using minMaxLoc)."""
+    """Find the single best match for a template (fast path using minMaxLoc).
+
+    When no explicit region is given, a previously found location is reused as a
+    small search ROI. If that misses, it falls back to a full-screen search, so
+    this only speeds up repeated checks of fixed UI elements.
+    """
     template = _load_template(name)
     if template is None:
         return None
+
+    if region is None and use_roi_hint:
+        hint = _MATCH_HINTS.get(name)
+        if hint is not None:
+            th, tw = template.shape[:2]
+            hx, hy = hint
+            hint_region = (
+                max(0, hx - tw // 2 - _HINT_MARGIN_X),
+                max(0, hy - th // 2 - _HINT_MARGIN_Y),
+                hx + tw // 2 + _HINT_MARGIN_X,
+                hy + th // 2 + _HINT_MARGIN_Y,
+            )
+            crop, ox, oy = _prepare_crop(screen, hint_region)
+            best = _best_location(crop, template)
+            if best is not None and best[0] >= threshold:
+                score, cx, cy = best
+                result = {"x": cx + ox, "y": cy + oy, "confidence": score}
+                _MATCH_HINTS[name] = (result["x"], result["y"])
+                return result
+
     crop, ox, oy = _prepare_crop(screen, region)
     best = _best_location(crop, template)
     if best is None:
         return None
     score, cx, cy = best
     if score < threshold:
+        if region is None:
+            _MATCH_HINTS.pop(name, None)
         return None
-    return {"x": cx + ox, "y": cy + oy, "confidence": score}
+    result = {"x": cx + ox, "y": cy + oy, "confidence": score}
+    if region is None:
+        _MATCH_HINTS[name] = (result["x"], result["y"])
+    return result
 
 
 def template_present(
@@ -134,23 +169,28 @@ def find_template_in_image(
         return []
 
     res = cv2.matchTemplate(crop, template, cv2.TM_CCOEFF_NORMED)
-    ys, xs = np.where(res >= threshold)
-
     matches = []
-    for y, x in zip(ys, xs):
+    # Greedy peak picking: avoids materialising huge coordinate lists on plateaus
+    # and the O(n^2) duplicate filter when a template matches strongly.
+    radius_x = max(1, tw // 2)
+    radius_y = max(1, th // 2)
+    while True:
+        _, max_val, _, max_loc = cv2.minMaxLoc(res)
+        if max_val < threshold:
+            break
+        x, y = max_loc
         matches.append({
             "x": int(x + tw / 2) + ox,
             "y": int(y + th / 2) + oy,
-            "confidence": float(res[y, x]),
+            "confidence": float(max_val),
         })
+        x1 = max(0, x - radius_x)
+        y1 = max(0, y - radius_y)
+        x2 = min(res.shape[1], x + radius_x + 1)
+        y2 = min(res.shape[0], y + radius_y + 1)
+        res[y1:y2, x1:x2] = -1.0
 
-    # Filter duplicates (Simple distance check)
-    unique = []
-    for m in sorted(matches, key=lambda k: k["confidence"], reverse=True):
-        if not any(abs(m["x"] - u["x"]) < 10 and abs(m["y"] - u["y"]) < 10 for u in unique):
-            unique.append(m)
-
-    return unique
+    return matches
 
 
 def find_best_template_in_region(

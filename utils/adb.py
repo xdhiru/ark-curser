@@ -4,6 +4,7 @@ ADB operations for Android device control with in-memory screenshot caching.
 
 import subprocess
 import time
+import gzip
 import cv2
 import numpy as np
 from typing import Optional, List, Tuple, Union
@@ -18,8 +19,10 @@ DEVICE_IP = get_config_value("device_ip", "127.0.0.1:5555")
 # Cache State
 _current_screenshot = None
 _last_screenshot_time = 0.0
-_SCREENSHOT_CACHE_DURATION = float(get_config_value("screenshot_cache_seconds", 0.2))
+_SCREENSHOT_CACHE_DURATION = float(get_config_value("screenshot_cache_seconds", 0.5))
 _COMMAND_TIMEOUT = float(get_config_value("adb_command_timeout", 20))
+# "auto" benchmarks png vs raw gzip (screencap | gzip -1) once and picks the fastest.
+_SCREENCAP_METHOD = str(get_config_value("screencap_method", "auto")).lower()
 
 
 def adb_run(cmd: List[str], capture_output: bool = True) -> Union[str, bytes]:
@@ -54,6 +57,110 @@ def adb_run(cmd: List[str], capture_output: bool = True) -> Union[str, bytes]:
         return b"" if capture_output else ""
 
 
+def _decode_png(data: bytes) -> Optional[np.ndarray]:
+    if not data:
+        return None
+    image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    return image if image is not None and image.size else None
+
+
+def _decode_raw_screencap(data: bytes) -> Optional[np.ndarray]:
+    """Decode Android raw screencap bytes (width, height, format, [colorspace], RGBA pixels)."""
+    if len(data) < 12:
+        return None
+    width = int.from_bytes(data[0:4], "little")
+    height = int.from_bytes(data[4:8], "little")
+    if width <= 0 or height <= 0 or width > 10000 or height > 10000:
+        return None
+    pixel_bytes = width * height * 4
+    if len(data) < pixel_bytes:
+        return None
+    # Header is 12 bytes on older Android and 16 bytes with colorspace on newer ones.
+    header_size = len(data) - pixel_bytes
+    rgba = np.frombuffer(data, dtype=np.uint8, count=pixel_bytes, offset=header_size).reshape(
+        (height, width, 4)
+    )
+    return cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR)
+
+
+def _capture_png() -> Optional[np.ndarray]:
+    try:
+        result = subprocess.run(
+            [ADB_PATH, "-s", DEVICE_IP, "exec-out", "screencap", "-p"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+            timeout=_COMMAND_TIMEOUT,
+        )
+        return _decode_png(result.stdout)
+    except subprocess.TimeoutExpired:
+        logger.error("PNG screenshot capture timed out")
+    except Exception as e:
+        logger.error(f"PNG screenshot failed: {e}")
+    return None
+
+
+def _capture_raw_gzip() -> Optional[np.ndarray]:
+    try:
+        result = subprocess.run(
+            [ADB_PATH, "-s", DEVICE_IP, "exec-out", "screencap | gzip -1"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+            timeout=_COMMAND_TIMEOUT,
+        )
+        if not result.stdout:
+            return None
+        raw = gzip.decompress(result.stdout)
+        return _decode_raw_screencap(raw)
+    except subprocess.TimeoutExpired:
+        logger.error("Raw gzip screenshot capture timed out")
+    except Exception as e:
+        logger.error(f"Raw gzip screenshot failed: {e}")
+    return None
+
+
+def _capture_by_method(method: str) -> Optional[np.ndarray]:
+    if method == "raw_gzip":
+        return _capture_raw_gzip()
+    return _capture_png()
+
+
+def _capture_screen() -> Optional[np.ndarray]:
+    """Capture a screenshot using the fastest available screencap method."""
+    global _SCREENCAP_METHOD
+
+    if _SCREENCAP_METHOD == "auto":
+        best_image = None
+        best_method = None
+        best_cost = float("inf")
+        for method in ("raw_gzip", "png"):
+            started = time.monotonic()
+            image = _capture_by_method(method)
+            cost = time.monotonic() - started
+            if image is not None and cost < best_cost:
+                best_cost = cost
+                best_image = image
+                best_method = method
+        if best_method is not None:
+            _SCREENCAP_METHOD = best_method
+            logger.info(f"Screencap method selected: {best_method} ({best_cost * 1000:.0f}ms)")
+            return best_image
+        logger.error("All screencap methods failed")
+        return None
+
+    if _SCREENCAP_METHOD not in ("png", "raw_gzip"):
+        logger.warning(f"Unknown screencap_method '{_SCREENCAP_METHOD}', using png")
+        _SCREENCAP_METHOD = "png"
+
+    image = _capture_by_method(_SCREENCAP_METHOD)
+    if image is None and _SCREENCAP_METHOD != "png":
+        logger.warning(f"Screencap method '{_SCREENCAP_METHOD}' failed; falling back to png")
+        _SCREENCAP_METHOD = "png"
+        image = _capture_png()
+    return image
+
+
 def get_cached_screenshot(force_fresh: bool = False) -> Optional[np.ndarray]:
     """Get screenshot with short-lived caching."""
     global _current_screenshot, _last_screenshot_time
@@ -67,26 +174,13 @@ def get_cached_screenshot(force_fresh: bool = False) -> Optional[np.ndarray]:
     ):
         return _current_screenshot
 
-    # Capture new
-    try:
-        result = subprocess.run(
-            [ADB_PATH, "-s", DEVICE_IP, "exec-out", "screencap", "-p"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=True,
-            timeout=_COMMAND_TIMEOUT,
-        )
-        image = cv2.imdecode(np.frombuffer(result.stdout, dtype=np.uint8), cv2.IMREAD_COLOR)
-
-        if image is not None:
-            _current_screenshot = image
-            _last_screenshot_time = now
-            return image
-
-    except subprocess.TimeoutExpired:
-        logger.error("Screenshot capture timed out")
-    except Exception as e:
-        logger.error(f"Screenshot failed: {e}")
+    image = _capture_screen()
+    if image is not None:
+        _current_screenshot = image
+        # Timestamp after capture: a capture takes ~200ms, longer than the cache TTL,
+        # so stamping before capture would make the cache never hit.
+        _last_screenshot_time = time.monotonic()
+        return image
 
     return None
 

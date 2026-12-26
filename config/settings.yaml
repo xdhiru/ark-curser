@@ -7,6 +7,8 @@ screenshot_path: "Screenshots/screen.png"
 template_path: "Templates/"
 device_ip: "127.0.0.1:5555"
 use_gpu: false
+screencap_method: "auto"     # auto | raw_gzip | png (auto benchmarks once and picks fastest)
+screenshot_cache_seconds: 0.5  # Reuse frame for chained checks; invalidated on every input
 
 # Fine-tunable static Values 
 
