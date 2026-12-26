@@ -660,7 +660,11 @@ class TradingPost:
         return False
 
     @classmethod
-    def _should_validate_idle(cls, now: float, wake_time: float) -> bool:
+    def _should_validate_idle(cls, now: float, wake_time: float, is_curse: bool) -> bool:
+        # Idle validation belongs before curses (when the session needs to be
+        # known-good for the critical swap), not between curse and uncurse.
+        if not is_curse:
+            return False
         if wake_time - now < LOGIN_VALIDATION_MIN_LEAD:
             return False
         if cls._last_validation_time <= 0:
@@ -689,7 +693,7 @@ class TradingPost:
 
                 if now < wake_time:
                     sleep_time = wake_time - now
-                    if cls._should_validate_idle(now, wake_time):
+                    if cls._should_validate_idle(now, wake_time, is_curse):
                         logger.info("Running idle login session validation...")
                         try:
                             validate_login_session()
@@ -699,6 +703,15 @@ class TradingPost:
                         # Validation navigates to home and closes the inbox
                         cls._stationed_tp_id = None
                         continue
+
+                    # Sleep in chunks until the next validation is due so a
+                    # long gap before a CURSE doesn't skip validation until
+                    # after the curse completes.
+                    if is_curse and cls._last_validation_time > 0:
+                        validation_due = cls._last_validation_time + LOGIN_VALIDATION_INTERVAL
+                        until_due = validation_due - now
+                        if 0 < until_due < sleep_time:
+                            sleep_time = max(1.0, until_due)
 
                     ist, rem = get_ist_time_and_remaining(task_time)
                     type_str = "CURSE" if is_curse else "UNCURSE"
