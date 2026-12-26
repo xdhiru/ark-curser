@@ -72,6 +72,11 @@ class WorkerConfig:
         'Exusiai': ('sniper', 'char-name-exusiai'),
         'Lemuen': ('sniper', 'char-name-lemuen'),
         'Underflow': ('defender', 'char-name-underflow'),
+        'Andreana': ('sniper', 'char-name-andreana'),
+        'Gladiia': ('specialist', 'char-name-gladiia'),
+        'Skadi': ('guard', 'char-name-skadi'),
+        'Specter': ('guard', 'char-name-specter'),
+        'Ulpianus': ('guard', 'char-name-ulpianus'),
     }
     CURSE_WORKERS = ('Proviso', 'Quartz', 'Tequila')
 
