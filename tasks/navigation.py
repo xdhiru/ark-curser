@@ -195,7 +195,25 @@ def validate_login_session() -> bool:
 # 3. Core Navigation
 # ==============================================================================
 
-def reach_home_screen(max_attempts: int = 15) -> bool:
+def _known_screen_state() -> Optional[str]:
+    """Best-effort interactive screen classification for home navigation."""
+    screenshot = get_cached_screenshot()
+    if screenshot is None:
+        return None
+    if template_present(screenshot, "settings-icon"):
+        return "home"
+    if is_workers_section_open(screenshot):
+        return "workers"
+    if template_present(screenshot, "check-if-inside-tp") or template_present(
+        screenshot, "tp-entry-arrow", threshold=0.85
+    ):
+        return "inside_tp"
+    if template_present(screenshot, "base-overview-icon"):
+        return "base"
+    return None
+
+
+def reach_home_screen(max_attempts: int = 15, timeout: float = 45.0) -> bool:
     logger.debug("Navigating to home screen")
 
     # An open operator panel doesn't respond to the back arrow; close it first
@@ -203,9 +221,37 @@ def reach_home_screen(max_attempts: int = 15) -> bool:
         adb_back_key()
         static_wait("post_click_wait")
 
-    for _ in range(max_attempts):
-        if is_home_screen():
+    deadline = time.monotonic() + timeout
+    attempts = 0
+    last_action_time = 0.0
+
+    while time.monotonic() < deadline and attempts < max_attempts:
+        state = _known_screen_state()
+        if state == "home":
             return True
+
+        if state is None:
+            # Loading/transition frames (or an unknown popup). Wait for a
+            # usable screen instead of treating slow loading as a failure;
+            # keep a slow fallback back-tap for unexpected menus/dialogs.
+            now = time.monotonic()
+            if now - last_action_time >= 4.0:
+                tap_coord("back_button")
+                attempts += 1
+                last_action_time = now
+            time.sleep(0.1)
+            continue
+
+        if state == "workers":
+            adb_back_key()
+            attempts += 1
+            last_action_time = time.monotonic()
+            static_wait("post_click_wait")
+            while time.monotonic() < deadline:
+                if _known_screen_state() != "workers":
+                    break
+                time.sleep(0.1)
+            continue
 
         success = tap_coord("back_button")
         if not success:
@@ -217,13 +263,27 @@ def reach_home_screen(max_attempts: int = 15) -> bool:
                 max_retries=0,
                 learn=False,
             )
-
-        if success:
-            static_wait("screen_transition")
-        else:
+        attempts += 1
+        tap_time = time.monotonic()
+        last_action_time = tap_time
+        if not success:
             static_wait("retry_delay")
+            continue
 
-    logger.warning(f"Failed to reach home screen after {max_attempts} attempts")
+        # Wait out the transition/loading screen instead of tapping back
+        # repeatedly while the game is still loading. If the same screen
+        # persists for 2.5s, the tap was likely ignored and we retry.
+        while time.monotonic() < deadline:
+            new_state = _known_screen_state()
+            if new_state == "home":
+                return True
+            if new_state is not None and new_state != state:
+                break
+            if new_state == state and time.monotonic() - tap_time >= 2.5:
+                break
+            time.sleep(0.1)
+
+    logger.warning(f"Failed to reach home screen after {attempts} attempts")
     return False
 
 
