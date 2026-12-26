@@ -1,0 +1,80 @@
+# Trading post flow observations & optimization opportunities
+
+Recorded while navigating the live emulator (2026-12-26) to capture Rosmontis and Ebenholz name templates.
+
+## Current screen path that works (observed)
+
+1. **Base overview** (Trading Post cards visible)
+   - Tap a Trading Post card, e.g. `(223, 591)`.
+   - In the current base view this lands directly in the **TP room** (no preview dialog).
+2. **TP room** (`tp-entry-arrow` template present at top-right of order panel, ~`(790, 840)`)
+   - Tap the arrow -> **Facility overview / order overview** (the screen where `check-if-inside-tp` matches; header matched at `(394, 126)`).
+3. **Facility overview (`check-if-inside-tp`)**
+   - Shows order timer in the circular timer (e.g. `00:41:02` around `(475..665, 480..555)`).
+   - Assigned workers are pinned at bottom-left; tapping the first assigned card (`tp_workers_entry_button`, `[485, 965]`) opens the **full worker selection screen**.
+4. **Worker selection screen**
+   - Assigned workers are pinned as the first 3 cards (blue outline): row1 col1, row2 col1, row1 col2.
+   - The pinned name regions are exactly `productivity_worker_1_region`, `_2_region`, `_3_region`.
+   - Category filter icons on right edge (x=1857): vanguard 221, guard 334, defender 447, sniper 559, caster 673, medic 785, supporter 898, specialist 1011.
+   - `Deslect All` / `Confirm` are fixed buttons at `(761, 1017)` / `(1653, 1017)`.
+   - Android BACK pops layers cleanly: selection -> facility overview -> TP room -> base overview.
+
+## Avoid this path
+
+- Left-side **Operator** button (`70, 430`) in the TP room only opens an "Assigned Operators" drawer.
+  It does not open the selection screen and needs an extra tap to dismiss. The current bot correctly
+  uses the facility-overview assigned card instead.
+
+## Optimization opportunities
+
+1. **`worker_grid_region` clips the leftmost column**
+   - Current region starts at `x=700`, but worker name templates can sit at `x~623` when a card is
+     partly clipped/scrolled under the left panel (e.g. Rosmontis template found at `x=623..743`).
+   - Widen left edge to ~`590` (right edge ~`1830`, before the right filter strip) so clipped
+     first-column names are still matched instead of scrolled past.
+
+2. **Worker search can batch operations**
+   - `_select_known_targets` currently does: fresh screenshot -> tap one -> `worker_selection_feedback`
+     wait -> fresh screenshot for every remaining target.
+   - Selecting a worker does not move the grid. Tap all visible targets found in one screenshot
+     back-to-back, then take one screenshot to verify/find remaining targets. Saves a wait +
+     ~220-350ms capture per extra target.
+
+3. **Sorting does two clicks every time**
+   - `_sort_workers()` taps Trust then Skill, each with a `worker_list_ready` wait.
+   - Only the last sort tab should determine ordering; check if a single sort (or none, relying on
+     category filter + bounded swipes) is enough and drop the redundant click/wait.
+
+4. **Fixed waits around category switches and worker entry**
+   - `_enter_workers_section` waits `pre_workers_click` even though the facility overview is
+     already loaded when this is called.
+   - `_tap_category` waits `category_filter_switch` before `_select_known_targets` starts.
+     Polling the target template directly (with a short guard against old-list frames) avoids this
+     full fixed wait.
+
+5. **`reach_base_left_side` swipes unconditionally**
+   - It always performs two `swipe_right()` calls + `base_left_side_position` wait after reaching base.
+   - The base overview from normal BACK navigation already shows both Trading Post cards on the left
+     in the tested layout. Call `find_trading_posts()` first and only swipe if none are visible.
+
+6. **`_enter_trading_post` polling loop is capture-heavy**
+   - Tapping a TP card in the current view landed straight in the TP room; the arrow template is at a
+     fixed location around `(758, 809)..(823, 872)` (center ~`790, 840`).
+   - The loop takes a fresh (~220-350ms) screenshot every 0.1s polling the whole screen up to 1.5s.
+     Prefer a single short wait + ROI check (learned ROI already makes the template check ~1ms), or
+     direct tap at the arrow coordinate once room state is confirmed; avoid repeated fresh captures.
+
+7. **Timer OCR -> digit templates**
+   - Timer text is fixed-font white digits on the dark circle. Digit-template matching over a tight
+     region (~`450,450` to `1000,600`, ideally tighter around the circle) removes EasyOCR's lazy
+     init cost (~1.7-5s first call) and per-read ~60-250ms CPU.
+   - Keep EasyOCR only as fallback.
+
+8. **Android BACK as navigation shortcut**
+   - BACK works from selection -> facility overview -> room -> base with one keyevent each.
+   - Current code already uses `adb_back_key()` for closing the worker panel; the same approach can
+     replace back-arrow taps/swipes in `_ensure_inside_tp`/recovery where screen state is known.
+
+9. **State checks are already ROI-fast**
+   - `is_inside_tp` / confirm / deselect ROI checks work and are ~1ms; keep using cached frames and
+     invalidating cache on input.

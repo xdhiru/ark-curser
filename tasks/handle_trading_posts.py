@@ -77,6 +77,8 @@ class WorkerConfig:
         'Skadi': ('guard', 'char-name-skadi'),
         'Specter': ('guard', 'char-name-specter'),
         'Ulpianus': ('guard', 'char-name-ulpianus'),
+        'Rosmontis': ('sniper', 'char-name-rosmontis'),
+        'Ebenholz': ('caster', 'char-name-ebenholz'),
     }
     CURSE_WORKERS = ('Proviso', 'Quartz', 'Tequila')
 
