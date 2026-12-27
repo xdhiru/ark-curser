@@ -146,7 +146,6 @@ def click_template(
             return False, 0
         x, y = template_name[0]["x"], template_name[0]["y"]
         if adb_tap(x, y):
-            wait_optimizer.record_wait_result(timing_key, 0.05, True, 0)
             if wait_after:
                 static_wait("post_click_wait")
             return True, 0
