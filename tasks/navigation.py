@@ -9,7 +9,7 @@ from utils.vision import (
     template_present,
 )
 from utils.ocr import find_text_coordinates
-from utils.click_helper import click_template, click_region, static_wait, adaptive_wait
+from utils.click_helper import click_template, click_region, static_wait, adaptive_wait, wait_until
 from utils.adaptive_waits import wait_optimizer
 from utils.config_loader import get_config_value
 from utils.logger import logger
@@ -219,7 +219,11 @@ def reach_home_screen(max_attempts: int = 15, timeout: float = 45.0) -> bool:
     # An open operator panel doesn't respond to the back arrow; close it first
     if is_workers_section_open():
         adb_back_key()
-        static_wait("post_click_wait")
+        wait_until(
+            lambda: _known_screen_state() != "workers",
+            timeout=3.0,
+            description="worker panel close",
+        )
 
     deadline = time.monotonic() + timeout
     attempts = 0
@@ -246,7 +250,6 @@ def reach_home_screen(max_attempts: int = 15, timeout: float = 45.0) -> bool:
             adb_back_key()
             attempts += 1
             last_action_time = time.monotonic()
-            static_wait("post_click_wait")
             while time.monotonic() < deadline:
                 if _known_screen_state() != "workers":
                     break

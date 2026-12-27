@@ -1,5 +1,9 @@
 """
-Adaptive wait timing system - optimizes only WAIT TIMES for animations and loading.
+Open-loop wait timing optimizer - only for blind sleeps and action retry delays.
+
+Closed-loop condition waits (`adaptive_wait` / `wait_until`) use their own
+validator-based polling and must NOT be listed here: their duration depends on
+UI/network latency and is not something to pre-sleep for.
 """
 
 import time
@@ -47,59 +51,52 @@ class WaitOptimizer:
         self._initialized = True
 
     def _get_initial_defaults(self) -> Dict[str, float]:
-        """Define the initial pessimistic wait times."""
+        """Timings that are actually used as open-loop sleeps/pre-click delays.
+
+        Keep this list limited to:
+        - input/animation settle delays (`static_wait`)
+        - action retry delays used by click/region/text helper retry loops
+        Closed-loop condition waits (polling a screenshot/template) belong in
+        `adaptive_wait` / `wait_until` with a timeout, not here.
+        """
         return {
             # --- Navigation & Base ---
             "nav_back_click": 0.5,
-            "base_transition": 3.0, 
-            "base_overview_load": 0.5, 
             "base_left_side_position": 0.5,
-            
-            # --- Trading Post Interactions ---
-            "tp_entry_dialog": 0.35, 
-            "tp_interior_load": 0.2, 
-            "tp_workers_section_load": 0.3,
-            "pre_workers_click": 0.5,
-            
-            # --- Worker Management ---
-            "worker_list_ready": 0.15, 
-            "category_filter_switch": 0.15, 
-            "worker_selection_feedback": 0.3,
-            "worker_deselect_all": 0.5, 
-            "worker_confirmation_dialog": 0.75,
-            
-            # --- Drones & Orders ---
-            "drone_interface_load": 0.25, 
-            "drone_animation": 1.5,
-            "order_collection_animation": 1.0, 
-            "order_check": 0.5,
-            
-            # --- Low Level Operations ---
-            "swipe_completion": 0.2, 
-            "slow_swipe_completion": 0.2,
-            "template_check_interval": 0.5, 
-            "template_click": 0.2, 
-            "region_click": 0.25,
-            "retry_delay": 0.5, 
-            "screen_transition": 0.35,
-            "pre_template_search": 0.5,
 
-            # --- Login & Session ---
+            # --- Trading Post Static Guards ---
+            "pre_workers_click": 0.5,
+
+            # --- Worker Management Static Guards / Action Retry ---
+            "worker_list_ready": 0.15,
+            "category_filter_switch": 0.15,
+
+            # --- Drones & Orders ---
+            "drone_interface_load": 0.25,
+            "order_collection_animation": 1.0,
+
+            # --- Input / Click Action Delays ---
+            "swipe_completion": 0.2,
+            "slow_swipe_completion": 0.2,
+            "template_click": 0.2,
+            "region_click": 0.25,
+            "retry_delay": 0.5,
+            "screen_transition": 0.35,
+
+            # --- Login Action Retry Delays ---
             "inbox_open_click": 0.3,
             "server_check_delay": 2.5,
             "error_confirm_click": 1.0,
             "login_start_click": 7.0,
-            "login_sequence": 11.5,
-            
+
             # --- Post-Action Delays ---
             "post_click_wait": 0.3,
             "post_region_click": 0.3,
             "post_template_find": 0.2,
             "post_navigation": 0.5,
-            
-            # --- OCR / Vision ---
+
+            # --- Text Action Retry ---
             "text_find": 0.5,
-            "timer_read_delay": 1.0
         }
     
     def _load_saved_waits(self):
@@ -110,11 +107,22 @@ class WaitOptimizer:
             self.logger.debug(f"Importing saved waits from {self.save_file}...")
             for k, v in saved_data.get('waits', {}).items():
                 if k not in self.default_waits:
-                    self.logger.debug(f"Found new wait key: '{k}'={v:.2f}s (not present in adaptive_waits.py defaults)")
+                    # Ignore obsolete/closed-loop keys from older pickles so they
+                    # do not leak back into the learned static timing table.
+                    self.logger.debug(
+                        f"Ignoring obsolete wait key '{k}'={v:.2f}s (not in static wait defaults)"
+                    )
+                    continue
                 self.default_waits[k] = v
             self.logger.debug("Importing completed.")
-            self.history = saved_data.get('history', {})
-            self.convergence_data = saved_data.get('convergence', {})
+            self.history = {
+                k: v for k, v in saved_data.get('history', {}).items()
+                if k in self.default_waits
+            }
+            self.convergence_data = {
+                k: v for k, v in saved_data.get('convergence', {}).items()
+                if k in self.default_waits
+            }
             self.logger.info(f"Loaded saved wait times from {self.save_file}")
         except Exception as e:
             self.logger.warning(f"Failed to load saved wait times: {e}")

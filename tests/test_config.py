@@ -31,6 +31,10 @@ class TestSettings(unittest.TestCase):
             "stay_inside_tp",
             "worker_confirmation_timeout",
             "worker_confirmation_retap_interval",
+            "worker_deselect_timeout",
+            "worker_deselect_retap_interval",
+            "worker_selection_timeout",
+            "worker_selection_max_attempts",
         ):
             with self.subTest(key=key):
                 self.assertIn(key, self.settings)
@@ -53,6 +57,14 @@ class TestSettings(unittest.TestCase):
         self.assertLessEqual(left, 590)
         self.assertGreater(right, left)
         self.assertGreater(bottom, top)
+
+    def test_worker_selection_coordinates_present(self):
+        coords = self.settings["screen_coordinates"]
+        self.assertEqual(len(coords["worker_selection_grid_region"]), 4)
+        rows = coords["worker_selection_border_rows"]
+        self.assertEqual(len(rows), 2)
+        self.assertLess(rows[0], rows[1])
+        self.assertGreater(coords["worker_selection_border_tolerance"], 0)
 
 
 if __name__ == "__main__":

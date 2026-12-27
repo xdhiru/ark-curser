@@ -42,6 +42,7 @@ Target environment: Android emulator at **1920x1080 (16:9)** with the game's **d
 - `Templates/` — core UI/operator templates (directory configured by `template_path`); `config/user_templates/` overrides core templates at runtime.
 - `tests/` — offline `unittest` suite (config, timer OCR, protocol scheduling with fake clock, time formatting, vision, worker template coverage).
 - `docs/flow-optimization-notes.md` — notes on observed game navigation and which optimizations were intentionally kept/avoided.
+- `docs/wait-audit.md` — which waits are closed-loop condition polls vs open-loop static delays.
 - `README.md`, `AGENTS.md`, `project_structure.txt` — user docs, agent guide, and project tree.
 
 ## Critical behavior and invariants

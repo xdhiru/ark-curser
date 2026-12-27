@@ -26,6 +26,10 @@ stay_inside_tp: true      # Keep the bot inside the trading post between curse a
 worker_search_max_swipes: 6      # Max worker-list swipes when searching for an operator
 worker_confirmation_timeout: 20  # Max seconds to wait for the worker panel to close after confirm
 worker_confirmation_retap_interval: 2.0  # Re-tap confirm if the panel is still open after this long
+worker_deselect_timeout: 4       # Max seconds to wait for Deselect All to clear selected cards
+worker_deselect_retap_interval: 0.8  # Re-tap Deselect All while cards remain selected
+worker_selection_timeout: 1.5    # Max seconds to wait for a worker card tap to show selected
+worker_selection_max_attempts: 3 # Re-tap attempts if a worker card selection is dropped
 
 # Logs auto-deletion
 logging:
@@ -81,3 +85,8 @@ screen_coordinates:
   # left-aligned name labels (e.g. x=623) are still matched; right edge stops
   # before the category-icon sidebar.
   worker_grid_region: [590, 230, 1830, 1040]
+
+  # Worker card selection detection (cyan border around selected cards)
+  worker_selection_grid_region: [590, 105, 1830, 965]  # full card area incl. borders
+  worker_selection_border_rows: [531, 952]  # y centers of row 1 / row 2 bottom borders
+  worker_selection_border_tolerance: 8      # +/- pixels around each border row

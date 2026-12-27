@@ -10,7 +10,7 @@ Python + ADB automation for Arknights base trading posts.
 - Uses drones to finish an order immediately when another trading post's event falls inside the conflict window (`curse_conflict_threshold`).
 - Validates the login session after waking, right before the first curse of a close-timer group, and logs in again if the session expired.
 - Optionally stays inside the trading post between curse and uncurse (`stay_inside_tp`) instead of re-navigating.
-- Adaptive wait timing (`utils/adaptive_waits.py`) learns in-game response times and saves them to `config/adaptive_waits.pkl`.
+- Adaptive wait timing (`utils/adaptive_waits.py`) learns open-loop static/animation delay timings and saves them to `config/adaptive_waits.pkl`. Condition waits (screen loads, selection/deselect/confirm states) are closed-loop polls with no pre-sleep; see `docs/wait-audit.md`.
 - Fast screenshots via automatic `raw_gzip` vs `png` benchmarking, screenshot caching, ROI-hinted template matching, timer digit-template recognition, and template-based operator name lookup.
 - Startup EasyOCR initialization with EasyOCR kept as fallback for unknown text.
 
@@ -97,7 +97,7 @@ It uses `adb_path`, `device_ip`, and `screenshot_path` from `config/settings.yam
    - Screenshots and logs are ignored by git.
 
 2. **Adaptive waits**
-   - `utils/adaptive_waits.py` contains learned/static timings. If you change fixed UI timings and need a fresh start, delete `config/adaptive_waits.pkl`.
+   - `utils/adaptive_waits.py` contains learned open-loop static/action delay timings only. Closed-loop state waits use `adaptive_wait`/`wait_until` polling (see `docs/wait-audit.md`). If you change fixed UI timings and need a fresh start, delete `config/adaptive_waits.pkl`.
 
 3. **Operator swapping**
    - Worker names/categories are matched with `Templates/char-name-*.png` and `Templates/operator-categories-*-icon.png`.

@@ -17,7 +17,8 @@ ark-curser/
 |       (adaptive_waits.pkl is generated at runtime and gitignored)
 |
 |-- docs/
-|   `-- flow-optimization-notes.md  # Live UI flow observations and optimization triage
+|   |-- flow-optimization-notes.md  # Live UI flow observations and optimization triage
+|   `-- wait-audit.md                # Closed-loop vs static wait classification
 |
 |-- tasks/
 |   |-- handle_trading_posts.py   # WorkerConfig, TradingPost actions, scheduling protocol, drones
@@ -41,12 +42,16 @@ ark-curser/
 |   `-- *.png                # UI screen/button templates
 |
 |-- tests/
-|   |-- test_config.py       # Settings keys, template path, category coordinates
-|   |-- test_ocr_timer.py    # Timer digit fast path, parsing, fuzzy worker names
-|   |-- test_protocol.py     # Fake-clock curse/uncurse scheduling and login validation
-|   |-- test_time_helper.py  # Log time formatting and remaining-time strings
-|   |-- test_vision.py       # ROI matching and template search
-|   `-- test_workers.py      # WorkerConfig <-> template coverage
+|   |-- test_click_helper.py           # Closed-loop adaptive wait polling / retry action
+|   |-- test_config.py                 # Settings keys, template path, category/selection coordinates
+|   |-- test_confirm_workers.py        # Confirm re-tap / panel-close confirmation
+|   |-- test_ocr_timer.py              # Timer digit fast path, parsing, fuzzy worker names
+|   |-- test_protocol.py               # Fake-clock curse/uncurse scheduling and login validation
+|   |-- test_time_helper.py            # Log time formatting and remaining-time strings
+|   |-- test_vision.py                 # ROI matching and template search
+|   |-- test_worker_selection.py       # Selection/deselect retry, abort logic, wait audit
+|   |-- test_worker_selection_detection.py # Cyan card border detection
+|   `-- test_workers.py                # WorkerConfig <-> template coverage
 |
 |-- logs/                    # Runtime logs (gitignored)
 `-- Screenshots/             # Manual screenshot output (gitignored)

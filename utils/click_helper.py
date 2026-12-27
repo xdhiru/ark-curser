@@ -63,7 +63,7 @@ def adaptive_wait(
         # Clear cache so the validator captures the current frame (not a stale one)
         clear_screenshot_cache()
         if validator_func():
-            wait_optimizer.record_wait_result(wait_type, max(elapsed, 0.001), True, retry_count=retries)
+            logger.debug(f"Closed-loop wait '{wait_type}' completed in {elapsed:.2f}s")
             return True
 
         elapsed = time.monotonic() - start
@@ -81,7 +81,6 @@ def adaptive_wait(
         retries += 1
 
     logger.warning(f"Validation for '{wait_type}' failed after {elapsed:.1f}s")
-    wait_optimizer.record_wait_result(wait_type, elapsed, False, retry_count=retries)
     return False
 
 

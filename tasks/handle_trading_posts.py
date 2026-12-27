@@ -7,7 +7,9 @@ import heapq
 import time
 from contextlib import contextmanager
 from collections import OrderedDict
-from typing import List, Tuple, Optional, Iterable, Dict
+from typing import List, Tuple, Optional, Iterable, Dict, Set
+
+import numpy as np
 
 from tasks.navigation import (
     reach_base,
@@ -36,7 +38,13 @@ from utils.vision import (
     find_templates_in_region,
     template_present,
 )
-from utils.click_helper import click_template, click_region, static_wait, adaptive_wait
+from utils.click_helper import (
+    click_template,
+    click_region,
+    static_wait,
+    adaptive_wait,
+    wait_until,
+)
 from utils.config_loader import get_config_value
 
 SCREEN_COORDS = get_config_value('screen_coordinates', {})
@@ -51,7 +59,80 @@ STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
 WORKER_SEARCH_MAX_SWIPES = int(get_config_value('worker_search_max_swipes', 6))
 WORKER_CONFIRM_TIMEOUT = float(get_config_value('worker_confirmation_timeout', 20))
 WORKER_CONFIRM_RETAP_INTERVAL = float(get_config_value('worker_confirmation_retap_interval', 2.0))
+WORKER_DESELECT_TIMEOUT = float(get_config_value('worker_deselect_timeout', 4))
+WORKER_DESELECT_RETAP_INTERVAL = float(get_config_value('worker_deselect_retap_interval', 0.8))
+WORKER_SELECTION_TIMEOUT = float(get_config_value('worker_selection_timeout', 1.5))
+WORKER_SELECTION_MAX_ATTEMPTS = int(get_config_value('worker_selection_max_attempts', 3))
 WORKER_GRID_REGION = tuple(SCREEN_COORDS.get('worker_grid_region', [590, 230, 1830, 1040]))
+WORKER_CARD_GRID_REGION = tuple(
+    SCREEN_COORDS.get('worker_selection_grid_region', [590, 105, 1830, 965])
+)
+WORKER_CARD_BORDER_ROWS = tuple(
+    SCREEN_COORDS.get('worker_selection_border_rows', [531, 952])
+)
+WORKER_CARD_BORDER_TOLERANCE = int(
+    SCREEN_COORDS.get('worker_selection_border_tolerance', 8)
+)
+
+
+def _worker_selection_border_mask(image: np.ndarray) -> np.ndarray:
+    """Boolean mask for the cyan border shown around selected worker cards."""
+    if image is None or image.ndim < 3:
+        return np.zeros((0, 0), dtype=bool)
+    b = image[..., 0].astype(np.int16)
+    g = image[..., 1].astype(np.int16)
+    r = image[..., 2].astype(np.int16)
+    return (b > 170) & (g > 90) & (r < 80) & ((b - r) > 120)
+
+
+def _has_horizontal_run(mask: np.ndarray, min_length: int) -> bool:
+    """True if any row of `mask` has at least `min_length` contiguous True pixels."""
+    if mask.size == 0 or mask.shape[-1] < min_length:
+        return False
+    if mask.ndim == 1:
+        mask = mask[None, :]
+    for row in mask:
+        if int(row.sum()) < min_length:
+            continue
+        prefix = np.concatenate(([0], np.cumsum(row, dtype=np.int32)))
+        if bool(np.any((prefix[min_length:] - prefix[:-min_length]) >= min_length)):
+            return True
+    return False
+
+
+def is_worker_card_selected(screenshot: Optional[np.ndarray], match: Dict) -> bool:
+    """Check whether the worker card at `match` currently shows a selection border."""
+    if screenshot is None:
+        return False
+    rows = WORKER_CARD_BORDER_ROWS
+    if not rows:
+        return False
+    mx, my = int(match["x"]), int(match["y"])
+    border_y = min(rows, key=lambda v: abs(int(v) - my))
+    if abs(border_y - my) > 80:
+        return False
+    y1 = max(0, border_y - WORKER_CARD_BORDER_TOLERANCE)
+    y2 = min(screenshot.shape[0], border_y + WORKER_CARD_BORDER_TOLERANCE + 1)
+    x1 = max(0, mx - 80)
+    x2 = min(screenshot.shape[1], mx + 80)
+    if x2 - x1 < 80:
+        x1 = max(0, min(screenshot.shape[1] - 80, mx - 40))
+        x2 = min(screenshot.shape[1], x1 + 80)
+    mask = _worker_selection_border_mask(screenshot[y1:y2, x1:x2])
+    return _has_horizontal_run(mask, 60)
+
+
+def any_worker_card_selected(screenshot: Optional[np.ndarray]) -> bool:
+    """True if any visible worker card in the grid is currently selected."""
+    if screenshot is None:
+        return False
+    x1, y1, x2, y2 = WORKER_CARD_GRID_REGION
+    x1, y1 = max(0, int(x1)), max(0, int(y1))
+    x2, y2 = min(screenshot.shape[1], int(x2)), min(screenshot.shape[0], int(y2))
+    if x2 <= x1 or y2 <= y1:
+        return False
+    mask = _worker_selection_border_mask(screenshot[y1:y2, x1:x2])
+    return _has_horizontal_run(mask, 80)
 
 
 class WorkerConfig:
@@ -140,8 +221,7 @@ class TradingPost:
 
         # Operator panel doesn't respond to the back arrow; close it first
         if is_workers_section_open():
-            adb_back_key()
-            static_wait("post_click_wait")
+            self._cancel_worker_section()
 
         if not reach_base_left_side():
             self.logger.error(f"Failed to navigate to base. Screen: {describe_screen()}")
@@ -346,7 +426,65 @@ class TradingPost:
         )
         return success
 
-    def _select_known_targets(self, targets: List[Tuple[str, str]]) -> None:
+    def _select_visible_targets(
+        self,
+        visible: List[Tuple[str, str, Dict]],
+        screenshot: Optional[np.ndarray],
+    ) -> Set[str]:
+        """Select visible worker cards and verify each shows the selected border."""
+        confirmed: Set[str] = set()
+        remaining: 'OrderedDict[str, Tuple[str, Dict]]' = OrderedDict()
+
+        for name, tpl, match in visible:
+            if is_worker_card_selected(screenshot, match):
+                confirmed.add(name)
+            else:
+                remaining[name] = (tpl, match)
+
+        for attempt in range(WORKER_SELECTION_MAX_ATTEMPTS):
+            if not remaining:
+                return confirmed
+            items = list(remaining.items())
+            for idx, (name, (tpl, match)) in enumerate(items):
+                self.logger.debug(
+                    f"Clicking '{tpl}' at ({match['x']}, {match['y']}) "
+                    f"(attempt {attempt + 1})"
+                )
+                adb_tap(match["x"], match["y"])
+                if idx + 1 < len(items):
+                    time.sleep(0.1)
+
+            def all_selected() -> bool:
+                frame = get_cached_screenshot()
+                if frame is None:
+                    return False
+                return all(
+                    is_worker_card_selected(frame, match)
+                    for _, (_, match) in remaining.items()
+                )
+
+            if adaptive_wait(
+                "worker_selection_feedback",
+                all_selected,
+                timeout=WORKER_SELECTION_TIMEOUT,
+            ):
+                confirmed.update(remaining.keys())
+                return confirmed
+
+            frame = get_cached_screenshot(force_fresh=True)
+            for name in list(remaining):
+                if frame is not None and is_worker_card_selected(frame, remaining[name][1]):
+                    confirmed.add(name)
+                    del remaining[name]
+            if remaining:
+                self.logger.warning(
+                    f"Worker selection not confirmed after attempt {attempt + 1}: "
+                    f"{list(remaining)}"
+                )
+
+        return confirmed
+
+    def _select_known_targets(self, targets: List[Tuple[str, str]]) -> bool:
         pending = OrderedDict((name, tpl) for name, tpl in targets)
         swipes = 0
         misses = 0
@@ -364,28 +502,24 @@ class TradingPost:
 
             if found:
                 misses = 0
-                tapped_any = False
-                for name, tpl in list(pending.items()):
-                    if tpl not in found:
-                        continue
-                    match = found[tpl]
-                    self.logger.debug(
-                        f"Clicking '{tpl}' at ({match['x']}, {match['y']})"
-                    )
-                    adb_tap(match["x"], match["y"])
+                visible = [
+                    (name, tpl, found[tpl])
+                    for name, tpl in pending.items()
+                    if tpl in found
+                ]
+                confirmed = self._select_visible_targets(visible, screenshot)
+                for name, tpl, match in visible:
+                    if name not in confirmed:
+                        self.logger.error(
+                            f"Failed to select '{name}' ({tpl}); aborting selection"
+                        )
+                        return False
                     del pending[name]
-                    tapped_any = True
-                    # Small gap only while another visible target is about to be tapped.
-                    if pending and any(t in found for t in pending.values()):
-                        time.sleep(0.1)
 
-                if tapped_any:
-                    static_wait("worker_selection_feedback")
                 if not pending:
-                    return
+                    return True
 
-                # Selection doesn't move the grid; skip the extra verification frame
-                # and scroll straight to the next page for remaining targets.
+                # Selection doesn't move the grid; scroll straight to the next page.
                 if swipes >= WORKER_SEARCH_MAX_SWIPES:
                     break
                 slow_swipe_left()
@@ -406,6 +540,7 @@ class TradingPost:
 
         for name in pending:
             self.logger.warning(f"Failed to find {name}")
+        return not pending
 
     def _find_and_select_ocr_worker(self, target: str) -> bool:
         swipes = 0
@@ -415,9 +550,32 @@ class TradingPost:
                 target, screenshot=screenshot, region=WORKER_GRID_REGION
             )
             if coords:
-                adb_tap(coords[0][0], coords[0][1])
-                static_wait("worker_selection_feedback")
-                return True
+                match = {"x": coords[0][0], "y": coords[0][1]}
+                for attempt in range(WORKER_SELECTION_MAX_ATTEMPTS):
+                    screenshot = get_cached_screenshot(force_fresh=True)
+                    if is_worker_card_selected(screenshot, match):
+                        return True
+                    self.logger.debug(
+                        f"Clicking OCR target '{target}' at "
+                        f"({match['x']}, {match['y']}) (attempt {attempt + 1})"
+                    )
+                    adb_tap(match["x"], match["y"])
+
+                    def selected() -> bool:
+                        frame = get_cached_screenshot()
+                        return frame is not None and is_worker_card_selected(frame, match)
+
+                    if adaptive_wait(
+                        "worker_selection_feedback",
+                        selected,
+                        timeout=WORKER_SELECTION_TIMEOUT,
+                    ):
+                        return True
+                    self.logger.warning(
+                        f"OCR worker selection not confirmed for '{target}' "
+                        f"(attempt {attempt + 1})"
+                    )
+                return False
 
             if swipes >= WORKER_SEARCH_MAX_SWIPES:
                 break
@@ -427,10 +585,10 @@ class TradingPost:
 
         return False
 
-    def _select_workers(self, worker_names: Iterable[str]) -> int:
+    def _select_workers(self, worker_names: Iterable[str]) -> bool:
         names = [n for n in worker_names if n and n != "Unknown"]
         if not names:
-            return 0
+            return False
 
         known_groups: 'OrderedDict[str, List[Tuple[str, str]]]' = OrderedDict()
         ocr_names: List[str] = []
@@ -445,24 +603,85 @@ class TradingPost:
         self._sort_workers()
 
         for category, targets in known_groups.items():
-            if self._tap_category(category):
-                static_wait("category_filter_switch")
-            else:
-                self.logger.warning(f"Failed to switch to category {category}")
-            self._select_known_targets(targets)
+            if not self._tap_category(category):
+                self.logger.error(f"Failed to switch to category {category}")
+                return False
+            static_wait("category_filter_switch")
+            if not self._select_known_targets(targets):
+                return False
 
         if ocr_names:
-            click_template(
+            success, _ = click_template(
                 "operator-categories-all-icon",
                 timing_key="category_filter_switch",
                 wait_after=False,
             )
+            if not success:
+                self.logger.error("Failed to switch to ALL category for OCR workers")
+                return False
             static_wait("category_filter_switch")
             for worker_name in ocr_names:
                 if not self._find_and_select_ocr_worker(worker_name):
-                    self.logger.warning(f"Failed to find {worker_name} (OCR)")
+                    self.logger.error(f"Failed to select {worker_name} (OCR)")
+                    return False
 
-        return 0
+        return True
+
+    def _deselect_all_workers(self) -> bool:
+        screenshot = get_cached_screenshot()
+        if screenshot is not None and not any_worker_card_selected(screenshot):
+            return True
+
+        def tap_deselect_all() -> bool:
+            if tap_coord("tp_workers_deselect_all"):
+                return True
+            success, _ = click_template(
+                "tp-workers-deselect-all-button", wait_after=False, max_retries=1
+            )
+            return success
+
+        def none_selected() -> bool:
+            frame = get_cached_screenshot()
+            return frame is not None and not any_worker_card_selected(frame)
+
+        def retap_if_still_selected() -> bool:
+            frame = get_cached_screenshot()
+            if frame is None or not any_worker_card_selected(frame):
+                return False
+            self.logger.warning(
+                "Deselect All tap not registered yet (cards remain selected); re-tapping"
+            )
+            return tap_deselect_all()
+
+        if not tap_deselect_all():
+            return False
+        if adaptive_wait(
+            "worker_deselect_all",
+            none_selected,
+            timeout=WORKER_DESELECT_TIMEOUT,
+            retry_action=retap_if_still_selected,
+            retry_interval=WORKER_DESELECT_RETAP_INTERVAL,
+        ):
+            return True
+        self.logger.error("Failed to clear selected workers")
+        return False
+
+    def _cancel_worker_section(self) -> None:
+        """Close an unconfirmed worker panel with BACK so changes are not saved."""
+        try:
+            frame = get_cached_screenshot()
+            if frame is None or not is_workers_section_open(frame):
+                return
+            self.logger.debug("Closing unconfirmed worker panel with BACK")
+            adb_back_key()
+
+            def closed() -> bool:
+                current = get_cached_screenshot()
+                return current is not None and not is_workers_section_open(current)
+
+            wait_until(closed, timeout=3.0, description="worker panel close")
+        except Exception as e:
+            self.logger.warning(f"Failed to close worker panel: {e}")
 
     # --- Actions ---
     def _tap_confirm(self) -> bool:
@@ -520,18 +739,19 @@ class TradingPost:
                 self.logger.error("Failed to save productivity workers; aborting curse before changing workers")
                 return False, 0
 
-            if not tap_coord("tp_workers_deselect_all"):
-                click_template(
-                    "tp-workers-deselect-all-button",
-                    wait_after=False,
-                    max_retries=1,
-                )
-            static_wait("worker_deselect_all")
+            if not self._deselect_all_workers():
+                self.logger.error("Failed to deselect current workers; aborting curse")
+                self._cancel_worker_section()
+                return False, 0
 
-            self._select_workers(WorkerConfig.CURSE_WORKERS)
+            if not self._select_workers(WorkerConfig.CURSE_WORKERS):
+                self.logger.error("Failed to select curse workers; aborting curse before confirm")
+                self._cancel_worker_section()
+                return False, 0
 
             if not self._confirm_workers():
                 self.logger.error("Failed to confirm worker selection")
+                self._cancel_worker_section()
                 return False, 0
 
             self.is_cursed = True
@@ -590,18 +810,19 @@ class TradingPost:
                 self.logger.error("Failed to open workers section")
                 return False, 0
 
-            if not tap_coord("tp_workers_deselect_all"):
-                click_template(
-                    "tp-workers-deselect-all-button",
-                    wait_after=False,
-                    max_retries=1,
-                )
-            static_wait("worker_deselect_all")
+            if not self._deselect_all_workers():
+                self.logger.error("Failed to deselect current workers; aborting uncurse")
+                self._cancel_worker_section()
+                return False, 0
 
-            self._select_workers(self.productivity_workers)
+            if not self._select_workers(self.productivity_workers):
+                self.logger.error("Failed to select original workers; aborting uncurse before confirm")
+                self._cancel_worker_section()
+                return False, 0
 
             if not self._confirm_workers():
                 self.logger.error("Failed to confirm worker selection")
+                self._cancel_worker_section()
                 return False, 0
 
             self.is_cursed = False

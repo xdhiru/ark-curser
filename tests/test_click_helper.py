@@ -43,7 +43,7 @@ class TestAdaptiveWaitRetryAction(unittest.TestCase):
 
         self.assertTrue(result)
         self.assertEqual(retry_times, [1.0])
-        self.assertTrue(record.call_args.args[2])
+        record.assert_not_called()
 
     def test_retry_action_not_called_without_retry_interval(self):
         fake_time = _FakeTime()
