@@ -358,12 +358,22 @@ class TradingPost:
         self.logger.debug(f"Scheduled UNCURSE at {ist}")
 
     def _schedule_retry(self, is_curse: bool, delay: float = 15.0):
+        now = time.time()
         if is_curse:
             # Curse runs immediately at wake time (= event_time - buffer)
-            event_time = time.time() + CURSE_EXECUTION_BUFFER + delay
+            event_time = now + CURSE_EXECUTION_BUFFER + delay
         else:
-            # Uncurse waits until event_time before acting
-            event_time = time.time() + delay
+            intended_time = (
+                self.execution_time + UNCURSE_DELAY if self.execution_time > 0 else 0.0
+            )
+            if intended_time > now:
+                # Never uncurse before the order has completed. Start the retry
+                # wake-up after `delay` while keeping the action at/after the
+                # originally intended uncurse time.
+                event_time = max(intended_time, now + CURSE_EXECUTION_BUFFER + delay)
+            else:
+                # Order already completed; uncurse waits until event_time.
+                event_time = now + delay
         self._push_event(self, event_time, is_curse)
         type_str = "CURSE" if is_curse else "UNCURSE"
         self.logger.warning(f"Scheduled {type_str} retry in {delay:.0f}s")
