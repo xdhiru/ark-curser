@@ -55,6 +55,18 @@ def rotate_logs_on_startup(log_file: Path, backups: int, auto_delete: bool):
     
     max_index = max(existing_indexes) if existing_indexes else 0
 
+    if auto_delete and backups <= 0:
+        for i in existing_indexes:
+            try:
+                os.remove(log_file.with_name(f"{prefix}{i}"))
+            except OSError:
+                pass
+        try:
+            os.remove(log_file)
+        except OSError:
+            pass
+        return
+
     # 2. Determine the range to shift
     if auto_delete:
         # Enforce the Limit:
