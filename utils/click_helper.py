@@ -80,6 +80,7 @@ def adaptive_wait(
         time.sleep(poll_frequency)
         retries += 1
 
+    elapsed = time.monotonic() - start
     logger.warning(f"Validation for '{wait_type}' failed after {elapsed:.1f}s")
     return False
 
