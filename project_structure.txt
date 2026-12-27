@@ -3,7 +3,7 @@
 ## Project Structure
 
 ark-curser/
-|-- main.py                  # Entry point: startup OCR init, ADB validation, starts trading post automation
+|-- main.py                  # Entry point: ADB validation, starts trading post automation
 |-- screenshot.py            # Manual screenshot helper using config adb_path/device_ip
 |-- requirements.txt         # Python dependencies
 |-- README.md                # Setup, configuration, usage, and development notes
@@ -27,7 +27,7 @@ ark-curser/
 |-- utils/
 |   |-- adb.py               # ADB connection, screenshots, cache invalidation, taps/swipes/back
 |   |-- vision.py            # Template loading, ROI-hinted matching, multi-template search
-|   |-- ocr.py               # EasyOCR wrapper, timer digit templates, fuzzy name resolution
+|   |-- ocr.py               # Template-based timer digit reading
 |   |-- click_helper.py      # Static/adaptive waits and retrying click helpers
 |   |-- adaptive_waits.py    # Learned wait-time optimizer singleton
 |   |-- config_loader.py     # Cached YAML config loader
@@ -45,7 +45,7 @@ ark-curser/
 |   |-- test_click_helper.py           # Closed-loop adaptive wait polling / retry action
 |   |-- test_config.py                 # Settings keys, template path, category/selection coordinates
 |   |-- test_confirm_workers.py        # Confirm re-tap / panel-close confirmation
-|   |-- test_ocr_timer.py              # Timer digit fast path, parsing, fuzzy worker names
+|   |-- test_ocr_timer.py              # Timer digit templates and parsing
 |   |-- test_protocol.py               # Fake-clock curse/uncurse scheduling and login validation
 |   |-- test_time_helper.py            # Log time formatting and remaining-time strings
 |   |-- test_vision.py                 # ROI matching and template search

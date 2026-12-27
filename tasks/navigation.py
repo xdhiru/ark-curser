@@ -8,9 +8,8 @@ from utils.vision import (
     find_best_match,
     template_present,
 )
-from utils.ocr import find_text_coordinates, read_timer_digits_from_region
+from utils.ocr import read_timer_digits_from_region
 from utils.click_helper import click_template, click_region, static_wait, adaptive_wait, wait_until
-from utils.adaptive_waits import wait_optimizer
 from utils.config_loader import get_config_value
 from utils.logger import logger
 from typing import Optional, List, Dict, Callable, Union, Tuple
@@ -592,42 +591,6 @@ def find_factories() -> List[Dict]:
 
     logger.warning("No factories found within timeout")
     return []
-
-
-def find_and_click_text(
-    text: str,
-    confidence_threshold: float = 0.6,
-    max_retries: int = None,
-) -> Tuple[bool, int]:
-    if max_retries is None:
-        max_retries = wait_optimizer.action_max_retries
-
-    for retry_count in range(max_retries + 1):
-        wait_time = wait_optimizer.get_wait_time("text_find")
-        time.sleep(wait_time)
-
-        coords = find_text_coordinates(text, confidence_threshold)
-
-        success = False
-        if coords:
-            success = adb_tap(coords[0][0], coords[0][1])
-
-        should_retry, next_wait = wait_optimizer.record_wait_result(
-            "text_find", wait_time, success, retry_count
-        )
-
-        if success:
-            static_wait("post_click_wait")
-            return True, retry_count
-
-        if not should_retry or retry_count >= max_retries:
-            break
-
-        extra_wait = next_wait - wait_time
-        if extra_wait > 0:
-            time.sleep(extra_wait)
-
-    return False, max_retries
 
 
 def wait_for_template(

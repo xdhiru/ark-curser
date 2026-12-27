@@ -25,7 +25,7 @@ Target environment: Android emulator at **1920x1080 (16:9)** with the game's **d
 
 ## Repository map
 
-- `main.py` — startup: initializes EasyOCR eagerly, verifies ADB device, starts `handle_trading_posts()`.
+- `main.py` — startup: verifies ADB device, starts `handle_trading_posts()`.
 - `tasks/handle_trading_posts.py` — core domain:
   - `WorkerConfig`: known operators (`category`, `char-name-*` template) and `CURSE_WORKERS = ('Proviso', 'Quartz', 'Tequila')`.
   - `TradingPost`: navigation/entry, timer reading, saving/selecting workers, `curse()` / `uncurse()`, drones, order collection.
@@ -34,13 +34,13 @@ Target environment: Android emulator at **1920x1080 (16:9)** with the game's **d
 - `tasks/navigation.py` — screen-state checks, login flow, base/trading-post navigation, screen description/recovery, template/text search helpers.
 - `utils/adb.py` — ADB device connection, screenshot capture methods (`png` / `raw_gzip`, selected by benchmark in `auto` mode), in-memory screenshot cache, tap/swipe/back input, cache invalidation on every input.
 - `utils/vision.py` — template loading/caching, ROI hints, greedy peak matching, grayscale cache, template search helpers.
-- `utils/ocr.py` — EasyOCR reader wrapper, timer digit-template fast path (`Templates/timer-digit-0..9.png`), fuzzy worker-name resolution, tight text crops.
+- `utils/ocr.py` — template-based timer digit recognizer (`Templates/timer-digit-0..9.png`); no OCR/ML runtime dependency.
 - `utils/click_helper.py` — `static_wait`, `adaptive_wait`, `wait_until`, template/region click retry helpers.
 - `utils/adaptive_waits.py` — singleton `wait_optimizer`; learned/static wait timings saved to `config/adaptive_waits.pkl` (ignored by git).
 - `utils/time_helper.py` — IST formatted timestamps (with seconds) and remaining-time strings.
 - `utils/logger.py`, `utils/config_loader.py`, `utils/stability.py` — logging (supports `ARK_CURSER_TEST_MODE=1`), YAML config, motion checks.
 - `Templates/` — core UI/operator templates (directory configured by `template_path`); `config/user_templates/` overrides core templates at runtime.
-- `tests/` — offline `unittest` suite (config, timer OCR, protocol scheduling with fake clock, time formatting, vision, worker template coverage).
+- `tests/` — offline `unittest` suite (config, timer digit recognition, protocol scheduling with fake clock, time formatting, vision, worker template coverage).
 - `docs/flow-optimization-notes.md` — notes on observed game navigation and which optimizations were intentionally kept/avoided.
 - `docs/wait-audit.md` — which waits are closed-loop condition polls vs open-loop static delays.
 - `README.md`, `AGENTS.md`, `project_structure.txt` — user docs, agent guide, and project tree.
@@ -61,7 +61,7 @@ Do not break these without explicit user direction and testing:
 5. **Fail safe on worker reading**: if productivity workers cannot be identified/saved, abort the curse before changing workers; if saved workers are unavailable, abort uncurse rather than clearing the post.
 6. **Retries/recovery**: failed curse/uncurse events are rescheduled; the protocol has exception recovery. Don't silently drop events.
 7. **Screen-state safety**: the game can take time to load transitions (including network latency). Do not act on frames until the expected state is stable; avoid force-fresh screenshot loops and polling without a loading/settle guard. Keep fixed waits where they protect UI animations/edge cases (see note #4 in `docs/flow-optimization-notes.md`).
-8. **Timer/formatting**: log times display seconds, e.g. `9:41:34 AM`; timer OCR validates HH:MM:SS ranges and rejects `00:00:00`/invalid values. Timer fast path is digit-template matching; EasyOCR is fallback.
+8. **Timer/formatting**: log times display seconds, e.g. `9:41:34 AM`; timer reading validates HH:MM:SS ranges and rejects `00:00:00`/invalid values. Timer recognition uses digit-template matching only.
 9. **Worker template contract**: every `WorkerConfig.WORKERS` entry is `'Name': (category, 'char-name-template')`. The category must have `Templates/operator-categories-<category>-icon.png` and `config/settings.yaml` coordinates; every `Templates/char-name-*.png` should be registered. To add a worker: add template PNG in `Templates/`, add category icon if missing, add entry in `WorkerConfig.WORKERS`, and verify with a template/worker mapping check.
 
 ## Configuration notes
@@ -71,7 +71,7 @@ Do not break these without explicit user direction and testing:
 - Fixed-position buttons use direct taps via `screen_coordinates` in `config/settings.yaml`; dynamic elements use template matching.
 - `worker_grid_region` left edge must stay at/before `~590` so partially clipped first-column names (e.g. `x~623`) match; right edge stops before the category sidebar.
 - `screencap_method: auto` benchmarks `raw_gzip` vs `png` once and picks fastest; cache TTL is short and cleared on any tap/swipe/back.
-- `use_gpu: false` by default; EasyOCR initialization takes several seconds at startup by design.
+- Recognition uses templates only (no OCR/ML runtime); keep it dependency-light and fast on CPU-only machines.
 - `config/adaptive_waits.pkl` is generated runtime state and ignored; delete it to reset learned waits.
 - `logging.backup_count` controls log rotation (`logs/ark_curser.log`).
 - `currently_testing: true` shortens `CURSE_EXECUTION_BUFFER` to 2s — use only for manual testing, not production.
@@ -90,7 +90,7 @@ Do not break these without explicit user direction and testing:
 
 - `reach_base_left_side()` swipes and layout assumptions are deliberate; test live layouts before changing.
 - `reach_home_screen()` intentionally waits out slow transitions/login network latency; fast transitions can otherwise misclassify screens.
-- `find_text_coordinates()` full-screen OCR is slow; do not put it in polling loops. Restrict OCR to worker grid/crops and normalize names with `resolve_known_text()`.
+- Timer reading is template-based over a tight crop; keep it that way and do not add heavy OCR/ML dependencies to the hot path.
 - Worker panel top-left back button does not close it; use Android BACK (`adb_back_key`) when appropriate.
 - `find_best_match()` / ROI hints assume templates are loaded from `Templates/` or `config/user_templates/`; missing templates are logged/tracked as missing.
 

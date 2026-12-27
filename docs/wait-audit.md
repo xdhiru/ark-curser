@@ -57,7 +57,6 @@ fixed UI/animation settle guard is deliberately retained. They are listed in
 | `post_region_click` | 0.3s | post-region-click settle |
 | `post_template_find` | 0.2s | post template-find settle |
 | `post_navigation` | 0.5s | post-navigation settle |
-| `text_find` | 0.5s | OCR text click retry delay |
 
 Removed from the static table (were closed-loop or unused):
 `base_transition`, `base_overview_load`, `tp_interior_load`,

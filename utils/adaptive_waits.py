@@ -94,9 +94,6 @@ class WaitOptimizer:
             "post_region_click": 0.3,
             "post_template_find": 0.2,
             "post_navigation": 0.5,
-
-            # --- Text Action Retry ---
-            "text_find": 0.5,
         }
     
     def _load_saved_waits(self):

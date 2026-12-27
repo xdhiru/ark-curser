@@ -10,9 +10,7 @@ os.environ.setdefault("ARK_CURSER_TEST_MODE", "1")
 from utils.ocr import (
     _parse_hhmmss,
     _read_timer_with_digit_templates,
-    _tight_text_crop,
     read_timer_from_region,
-    resolve_known_text,
     _TIMER_DIGIT_SIZE,
 )
 
@@ -49,14 +47,6 @@ class TestTimerOCR(unittest.TestCase):
         full[20:60, 30:170] = _render_timer("012345")
         self.assertEqual(read_timer_from_region(30, 20, 170, 60, screenshot=full), 5025)
 
-    def test_tight_text_crop_reduces_empty_border(self):
-        image = np.zeros((100, 200, 3), dtype=np.uint8)
-        image[40:60, 80:120] = 255
-        cropped = _tight_text_crop(image)
-        self.assertLess(cropped.shape[0], image.shape[0])
-        self.assertLess(cropped.shape[1], image.shape[1])
-        self.assertGreater(cropped.size, 0)
-
     def test_timer_digit_templates_use_configured_dirs_and_user_override(self):
         import shutil
         import tempfile
@@ -83,12 +73,6 @@ class TestTimerOCR(unittest.TestCase):
                 )))
             finally:
                 ocr._DIGIT_TEMPLATES = old_cached
-
-    def test_resolve_known_text_fuzzy_match(self):
-        self.assertEqual(resolve_known_text("P0zemka", ["Pozemka", "Jaye"]), "Pozemka")
-        self.assertEqual(resolve_known_text("proviso", ["Proviso", "Quartz"]), "Proviso")
-        self.assertIsNone(resolve_known_text("", ["Proviso"]))
-        self.assertIsNone(resolve_known_text("Zzzzzz", ["Proviso", "Quartz"]))
 
 
 if __name__ == "__main__":

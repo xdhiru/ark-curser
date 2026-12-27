@@ -25,11 +25,7 @@ from tasks.navigation import (
     switch_tp_from_detail,
     get_active_tp_sidebar_tab,
 )
-from utils.ocr import (
-    read_text_from_image,
-    read_timer_from_region,
-    resolve_known_text,
-)
+from utils.ocr import read_timer_from_region
 from utils.adb import adb_tap, adb_back_key, get_cached_screenshot, slow_swipe_left
 from utils.logger import logger
 from utils.time_helper import get_ist_time_and_remaining
@@ -451,11 +447,6 @@ class TradingPost:
                 )
                 if top_match["confidence"] - runner_up_score >= WORKER_TEMPLATE_MIN_MARGIN:
                     worker_name = WorkerConfig.TEMPLATE_TO_NAME.get(top_tpl)
-
-            if not worker_name:
-                worker_text = read_text_from_image(screenshot, *region)
-                if worker_text:
-                    worker_name = resolve_known_text(worker_text, WorkerConfig.KNOWN_NAMES)
 
             if not worker_name:
                 self.logger.error(

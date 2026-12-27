@@ -12,8 +12,8 @@ Python + ADB automation for Arknights base trading posts.
 - Optionally stays inside the trading post between curse and uncurse (`stay_inside_tp`) instead of re-navigating.
 - Experiment: when already on a trading post detail page, can jump directly to another trading post via its left-sidebar `01/02/03` tab (`direct_tp_switch`), falling back to the normal base navigation if the switch does not confirm.
 - Adaptive wait timing (`utils/adaptive_waits.py`) learns open-loop static/animation delay timings and saves them to `config/adaptive_waits.pkl`. Condition waits (screen loads, selection/deselect/confirm states) are closed-loop polls with no pre-sleep; see `docs/wait-audit.md`.
-- Fast screenshots via automatic `raw_gzip` vs `png` benchmarking, screenshot caching, ROI-hinted template matching, timer digit-template recognition, and template-based operator name lookup.
-- Startup EasyOCR initialization with EasyOCR kept as fallback for unknown text.
+- Lightweight template-based recognition (timer digits and operator names); no OCR/ML runtime dependency.
+- Fast screenshots via automatic `raw_gzip` vs `png` benchmarking, screenshot caching, ROI-hinted template matching, and timer digit-template recognition.
 
 ## Limitations
 
@@ -64,7 +64,6 @@ Important keys:
 | `adb_command_timeout` | Per-command ADB timeout in seconds |
 | `device_ip` | Emulator/device address (default BlueStacks `127.0.0.1:5555`) |
 | `template_path` | Core templates directory, relative to repo root (`Templates/`) |
-| `use_gpu` | Whether EasyOCR uses GPU (default `false`) |
 | `screencap_method` | `auto`, `raw_gzip`, or `png` |
 | `screenshot_cache_seconds` | Screenshot cache lifetime; cache is also cleared on every input |
 | `curse_execution_buffer` / `curse_prelay` | Reserved lead time before order completion (defaults 60s + 40s) |
@@ -107,9 +106,9 @@ It uses `adb_path`, `device_ip`, and `screenshot_path` from `config/settings.yam
    - To add an operator: place the name template PNG in `Templates/`, add its category icon if missing, register the `(category, template_name)` tuple in `WorkerConfig.WORKERS` in `tasks/handle_trading_posts.py`, and run the offline tests (they verify every template mapping).
    - Closing the full worker panel uses Android BACK because the panel's top-left back button does not respond.
 
-4. **Timer reading and OCR**
-   - Order timers are read fast by matching `Templates/timer-digit-0..9.png`; EasyOCR is only a fallback.
-   - EasyOCR is initialized eagerly at startup (roughly 5-10 seconds on CPU), so the first OCR fallback does not stall mid-swap.
+4. **Timer reading and recognition**
+   - Order timers are read by matching `Templates/timer-digit-0..9.png`; operator names use `char-name-*` templates. No OCR/ML runtime is used.
+   - Recognition fails safely if a timer or worker name cannot be matched; it does not guess.
 
 5. **Login validation**
    - Validation runs after waking before a curse, never before sleeping and never before uncurse.
@@ -121,7 +120,7 @@ It uses `adb_path`, `device_ip`, and `screenshot_path` from `config/settings.yam
 
 ## Development and Tests
 
-Run the offline test suite (no emulator, network, or EasyOCR initialization required):
+Run the offline test suite (no emulator or network required):
 ```bash
 python -m unittest discover -s tests -v
 ```

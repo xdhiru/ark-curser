@@ -53,40 +53,35 @@ class TestSaveProductivityWorkers(unittest.TestCase):
             return {tpl: {"x": 1, "y": 1, "confidence": 0.99}}
 
         with mock.patch.object(h, "get_cached_screenshot", return_value=screenshot), \
-                mock.patch.object(h, "find_templates_in_region", side_effect=fake_find), \
-                mock.patch.object(h, "read_text_from_image", return_value=None):
+                mock.patch.object(h, "find_templates_in_region", side_effect=fake_find):
             ok, _ = tp._save_productivity_workers()
 
         self.assertFalse(ok)
         self.assertEqual(tp.productivity_workers, [])
 
-    def test_ambiguous_scores_fall_back_to_ocr_and_abort_when_unrecognized(self):
+    def test_ambiguous_scores_abort_without_guessing(self):
         tp = self._make_tp()
         screenshot = np.zeros((10, 10, 3), dtype=np.uint8)
-        calls = {"n": 0}
 
         def fake_find(_shot, names, region=None, threshold=0.78):
-            calls["n"] += 1
             return {
                 "char-name-proviso": {"x": 1, "y": 1, "confidence": 0.90},
                 "char-name-quartz": {"x": 1, "y": 1, "confidence": 0.89},
             }
 
         with mock.patch.object(h, "get_cached_screenshot", return_value=screenshot), \
-                mock.patch.object(h, "find_templates_in_region", side_effect=fake_find), \
-                mock.patch.object(h, "read_text_from_image", return_value="N0nsenseName"):
+                mock.patch.object(h, "find_templates_in_region", side_effect=fake_find):
             ok, _ = tp._save_productivity_workers()
 
         self.assertFalse(ok)
         self.assertEqual(tp.productivity_workers, [])
 
-    def test_unrecognized_ocr_never_stored_raw(self):
+    def test_unrecognized_slot_aborts_instead_of_guessing(self):
         tp = self._make_tp()
         screenshot = np.zeros((10, 10, 3), dtype=np.uint8)
 
         with mock.patch.object(h, "get_cached_screenshot", return_value=screenshot), \
-                mock.patch.object(h, "find_templates_in_region", return_value={}), \
-                mock.patch.object(h, "read_text_from_image", return_value="Unknown"):
+                mock.patch.object(h, "find_templates_in_region", return_value={}):
             ok, _ = tp._save_productivity_workers()
 
         self.assertFalse(ok)

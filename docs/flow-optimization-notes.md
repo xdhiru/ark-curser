@@ -64,11 +64,10 @@ Recorded while navigating the live emulator (2026-12-26) to capture Rosmontis an
      Prefer a single short wait + ROI check (learned ROI already makes the template check ~1ms), or
      direct tap at the arrow coordinate once room state is confirmed; avoid repeated fresh captures.
 
-7. **Timer OCR -> digit templates**
+7. **Timer recognition -> digit templates**
    - Timer text is fixed-font white digits on the dark circle. Digit-template matching over a tight
-     region (~`450,450` to `1000,600`, ideally tighter around the circle) removes EasyOCR's lazy
-     init cost (~1.7-5s first call) and per-read ~60-250ms CPU.
-   - Keep EasyOCR only as fallback.
+     region (~`450,450` to `1000,600`, ideally tighter around the circle) avoids OCR latency and
+     heavy ML dependencies.
 
 8. **Android BACK as navigation shortcut**
    - BACK works from selection -> facility overview -> room -> base with one keyevent each.
@@ -108,9 +107,8 @@ Applied as direct optimizations:
   one screenshot, waits once, then scrolls without extra verification captures.
 - **#3 Remove redundant Trust sort click**: `_sort_workers` only clicks the final Skill sort (same
   final ordering, one fewer tap/wait).
-- **#7 Timer digit templates**: `read_timer_from_region` now matches fixed-font `timer-digit-*.png`
-  templates (~3ms, no EasyOCR init) over the tight timer crop, with EasyOCR fallback if layout is
-  unfamiliar.
+- **#7 Timer digit templates**: `read_timer_from_region` matches fixed-font `timer-digit-*.png`
+  templates (~3ms) over the tight timer crop; no OCR engine is used.
 
 Kept as-is (protects UI/UX edge cases):
 - **#4 Fixed waits** around worker entry / category switching / deselect (transition/animation guards).

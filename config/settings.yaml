@@ -7,7 +7,6 @@ adb_command_timeout: 20     # Max seconds per ADB command
 device_ip: "127.0.0.1:5555"
 screenshot_path: "Screenshots/screen.png"
 template_path: "Templates/" # Core templates directory (relative to repo root)
-use_gpu: false
 screencap_method: "auto"     # auto | raw_gzip | png (auto benchmarks once and picks fastest)
 screenshot_cache_seconds: 0.5  # Reuse frame for chained checks; invalidated on every input
 stability_detection_interval_ms: 250  # Sampling interval for motion/stability checks
@@ -49,7 +48,7 @@ adaptive_waits:
 
 # Screen Coordinates for various Trading Post Operations at 1080p resolution
 screen_coordinates:
-  # Tight crop around the circular order timer digits (used by digit-template reader + OCR fallback)
+  # Tight crop around the circular order timer digits (used by digit-template reader)
   order_timer_scan_region: [480, 500, 660, 555]
   tp_workers_entry_button: [485, 965]
   productivity_worker_1_region: [630, 485, 825, 525]
@@ -91,7 +90,7 @@ screen_coordinates:
     supporter: [1857, 898]
     specialist: [1857, 1011]
 
-  # Region containing the scrollable operator grid (used to restrict template/OCR matching)
+  # Region containing the scrollable operator grid (used to restrict template matching)
   # Left edge must start before the partially-clipped first column (~x=590) so
   # left-aligned name labels (e.g. x=623) are still matched; right edge stops
   # before the category-icon sidebar.
