@@ -195,6 +195,7 @@ class TradingPost:
         self.execution_time = 0.0
         self.is_cursed = False
         self._curse_workers_confirmed = False
+        self._curse_workers_saved = False
 
         self.logger = TradingPostAdapter(logger, {'tp_id': tp_id})
 
@@ -739,10 +740,12 @@ class TradingPost:
                 self.logger.error("Failed to open workers section")
                 return False, 0
 
-            if getattr(self, "_curse_workers_confirmed", False) and self.productivity_workers:
+            if getattr(self, "_curse_workers_confirmed", False) or getattr(self, "_curse_workers_saved", False):
                 saved = True
             else:
                 saved, _ = self._save_productivity_workers()
+                if saved:
+                    self._curse_workers_saved = True
             if not saved:
                 self.logger.error("Failed to save productivity workers; aborting curse before changing workers")
                 return False, 0
@@ -835,6 +838,7 @@ class TradingPost:
                 return False, 0
 
             self._curse_workers_confirmed = False
+            self._curse_workers_saved = False
             self.is_cursed = False
             TradingPost._stationed_tp_id = self.id
 
