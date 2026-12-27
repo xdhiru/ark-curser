@@ -282,7 +282,7 @@ def find_text_coordinates(
     target_clean = target.lower().strip()
 
     matches = []
-    best_score = 0
+    best_score = -1.0
 
     for bbox, text, conf in results:
         if conf < 0.3:
