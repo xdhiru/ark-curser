@@ -930,6 +930,16 @@ class TradingPost:
         return last_activity <= 0 or (now - last_activity) > CURSE_CLUSTER_WINDOW
 
     @classmethod
+    def reset_state(cls):
+        """Clear process-wide scheduling state before a fresh TP scan."""
+        cls._instances.clear()
+        cls._curse_uncurse_queue.clear()
+        cls._seq_counter = 0
+        cls._stationed_tp_id = None
+        cls._last_validation_time = 0.0
+        cls._last_action_time = 0.0
+
+    @classmethod
     def initiate_cursing_protocol(cls):
         logger.info(
             f"Protocol Started: Buffer={CURSE_EXECUTION_BUFFER}s, Preelay={CURSE_PRELAY}s, "
@@ -1072,7 +1082,9 @@ class TradingPost:
 
 
 def handle_trading_posts():
-    reach_base_left_side()
+    TradingPost.reset_state()
+    if not reach_base_left_side():
+        raise RuntimeError("Failed to reach trading post overview on base left side")
     tps = find_trading_posts()
     for i, match in enumerate(tps):
         TradingPost(match["x"], match["y"], i + 1)
