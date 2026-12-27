@@ -33,6 +33,21 @@ class TestConflictDetection(unittest.TestCase):
         self.TP._curse_uncurse_queue = [(1060.0, 1, other, True)]
         self.assertTrue(self.TP._has_conflict(tp, 960.0))
 
+    def test_queued_curse_completing_earlier_but_close_is_conflict(self):
+        tp = FakeTP(1, execution_time=1000.0)
+        other = FakeTP(2)
+        self.TP._instances = [tp, other]
+        self.TP._curse_uncurse_queue = [(900.0, 1, other, True)]
+        self.assertTrue(self.TP._has_conflict(tp, 960.0))
+
+    def test_retry_conflict_uses_task_time_not_stale_execution_time(self):
+        tp = FakeTP(1, execution_time=500.0)  # stale past completion after retry
+        other = FakeTP(2)
+        self.TP._instances = [tp, other]
+        # Retry task_time=995 => reference completion 1035; other completes 1090.
+        self.TP._curse_uncurse_queue = [(1050.0, 1, other, True)]
+        self.assertTrue(self.TP._has_conflict(tp, 995.0))
+
     def test_other_uncurse_event_alone_is_not_conflict(self):
         tp = FakeTP(1, execution_time=1000.0)
         other = FakeTP(2)
