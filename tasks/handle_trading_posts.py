@@ -257,7 +257,8 @@ class TradingPost:
             prelay = CURSE_PRELAY
         curse_time = self.execution_time - prelay
         self._push_event(self, curse_time, True)
-        self.logger.debug(f"Scheduled CURSE at {curse_time}")
+        ist, _ = get_ist_time_and_remaining(curse_time)
+        self.logger.debug(f"Scheduled CURSE at {ist}")
 
     def _schedule_uncurse(self, delay: Optional[float] = None):
         if self.execution_time <= 0:
@@ -266,7 +267,8 @@ class TradingPost:
             delay = UNCURSE_DELAY
         uncurse_time = self.execution_time + delay
         self._push_event(self, uncurse_time, False)
-        self.logger.debug(f"Scheduled UNCURSE at {uncurse_time}")
+        ist, _ = get_ist_time_and_remaining(uncurse_time)
+        self.logger.debug(f"Scheduled UNCURSE at {ist}")
 
     def _schedule_retry(self, is_curse: bool, delay: float = 15.0):
         if is_curse:

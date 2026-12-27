@@ -19,14 +19,14 @@ def get_ist_time_and_remaining(epoch_time: float) -> Tuple[str, str]:
     
     Returns:
         Tuple of (formatted_ist_time, time_remaining_str)
-        Example: ("02:30 PM", "01h 23m 45s")
+        Example: ("2:30:15 PM", "01h 23m 45s")
     """
     current_time = time.time()
     time_difference = epoch_time - current_time
     
     # Convert to IST
     ist_time = datetime.datetime.fromtimestamp(epoch_time, _IST_TIMEZONE)
-    formatted_time = ist_time.strftime("%I:%M %p").lstrip("0")
+    formatted_time = ist_time.strftime("%I:%M:%S %p").lstrip("0")
     
     # Calculate time remaining
     remaining_seconds = abs(int(time_difference))
