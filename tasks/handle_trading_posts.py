@@ -885,10 +885,25 @@ class TradingPost:
     @classmethod
     def _has_conflict(cls, tp: 'TradingPost', task_time: float) -> bool:
         horizon = CURSE_CLUSTER_WINDOW
-        for event_time, _, other_tp, _ in list(cls._curse_uncurse_queue):
-            if other_tp.id == tp.id:
+        tp_completion = getattr(tp, "execution_time", 0.0)
+        reference_completion = (
+            tp_completion if tp_completion > 0 else task_time + CURSE_PRELAY
+        )
+
+        for event_time, _, other_tp, is_curse in list(cls._curse_uncurse_queue):
+            if other_tp.id == tp.id or not is_curse:
                 continue
-            if task_time < event_time <= task_time + horizon:
+            other_completion = event_time + CURSE_PRELAY
+            if 0 < other_completion - reference_completion <= horizon:
+                return True
+
+        # Already-cursed TPs have popped their CURSE event, so track their
+        # actual order completion time explicitly.
+        for other in list(cls._instances):
+            if other.id == tp.id or not getattr(other, "is_cursed", False):
+                continue
+            other_completion = getattr(other, "execution_time", 0.0)
+            if other_completion > 0 and abs(other_completion - reference_completion) <= horizon:
                 return True
         return False
 
