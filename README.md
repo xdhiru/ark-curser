@@ -1,120 +1,133 @@
+# ark-curser
+
+Python + ADB automation for Arknights base trading posts.
+
 ## Features
 
-*   Swap Proviso, Tequila and Quartz into trading posts as an order is about to finish.
-*   Swap them out and swap the original workers back in when that order has finished and a new one has started.
-*   Check for login session expiry before the swapping procedure.
-*   If it had expired, initiate a re-login.
-*   If there are two swap tasks within a small time interval (`curse_conflict_threshold` in `config/settings.yaml`), use drones to immediately finish the first one.
-*   Adaptively optimize the wait and delay timings (`utils/adaptive_waits.py`) based on the in-game response times.
-*   Save these optimized timings (in `config/adaptive_waits.pkl`) for future usage.
+- Swap designated operators into trading posts right before an order completes ("curse").
+- Keep the original high-productivity workers, then swap them back after the order completes and a new order starts ("uncurse").
+- Supports multiple trading posts (2, 3, or more depending on your base layout) with a shared event queue.
+- Uses drones to finish an order immediately when another trading post's event falls inside the conflict window (`curse_conflict_threshold`).
+- Validates the login session after waking, right before the first curse of a close-timer group, and logs in again if the session expired.
+- Optionally stays inside the trading post between curse and uncurse (`stay_inside_tp`) instead of re-navigating.
+- Adaptive wait timing (`utils/adaptive_waits.py`) learns in-game response times and saves them to `config/adaptive_waits.pkl`.
+- Fast screenshots via automatic `raw_gzip` vs `png` benchmarking, screenshot caching, ROI-hinted template matching, timer digit-template recognition, and template-based operator name lookup.
+- Startup EasyOCR initialization with EasyOCR kept as fallback for unknown text.
 
 ## Limitations
 
-*   The whole project was done/tested with level 3 Trading Posts, so it may or may not work for level 2. Most probably won't.
-
+- Developed and tested for level 3 Trading Posts; other levels may not work.
+- Coordinates, templates, and UI checks target 1920x1080 (16:9) and the game's dark theme.
+- Requires an Android emulator/device with ADB enabled and the game running.
 
 ## Prerequisites
 
-*   ADB installed and configured on your system:
-    ```
-    https://developer.android.com/tools/releases/platform-tools
-    ```
-*   An android emulator
-*   Resolution set to 1080p in the emulator settings with aspect ratio 16:9
+- Python 3.10+ (tested locally with Python 3.13)
+- ADB/platform-tools:
+  `https://developer.android.com/tools/releases/platform-tools`
+- Android emulator with resolution set to 1080p (16:9)
 
 ## Installation
 
-1.  **Clone the repository:**
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/xdhiru/ark-curser
+   cd ark-curser
+   ```
+2. Create and activate a virtual environment:
+   ```bash
+   python -m venv venv
+   ```
+   Windows:
+   ```bash
+   venv\Scripts\activate
+   ```
+   macOS/Linux:
+   ```bash
+   source venv/bin/activate
+   ```
+3. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
 
-    ```bash
-    git clone https://github.com/xdhiru/ark-curser
-    cd ark-curser
-    ```
+## Configuration
 
-2.  **Create a virtual environment:**
+Edit `config/settings.yaml` before running. Settings are cached once at startup; restart after changing them.
 
-    ```bash
-    python -m venv venv
-    ```
+Important keys:
 
-3.  **Activate the virtual environment:**
+| Key | Purpose |
+| --- | --- |
+| `adb_path` | `"adb"` when on `PATH`, or a full path such as `C:/platform-tools/adb.exe` |
+| `adb_command_timeout` | Per-command ADB timeout in seconds |
+| `device_ip` | Emulator/device address (default BlueStacks `127.0.0.1:5555`) |
+| `template_path` | Core templates directory, relative to repo root (`Templates/`) |
+| `use_gpu` | Whether EasyOCR uses GPU (default `false`) |
+| `screencap_method` | `auto`, `raw_gzip`, or `png` |
+| `screenshot_cache_seconds` | Screenshot cache lifetime; cache is also cleared on every input |
+| `curse_execution_buffer` / `curse_prelay` | Reserved lead time before order completion (defaults 60s + 40s) |
+| `uncurse_delay` | Delay after order completion before restoring workers |
+| `curse_conflict_threshold` | Time window used for close-timer groups and drone conflicts |
+| `stay_inside_tp` | Stay at the cursed TP until uncurse |
+| `worker_search_max_swipes` | Max worker-list swipes while searching for an operator |
+| `currently_testing` | Shortens the curse buffer to 2s for manual testing |
 
-    *   **On Windows:**
-
-        ```bash
-        venv\Scripts\activate
-        ```
-
-    *   **On macOS and Linux:**
-
-        ```bash
-        source venv/bin/activate
-        ```
-
-4.  **Install the dependencies:**
-
-    ```bash
-    pip install -r requirements.txt
-    ```
+`screen_coordinates` holds the 1080p direct-tap positions, timer/worker regions, category icon positions, and `worker_grid_region`. Do not change coordinates or templates for another resolution/theme without creating matching assets.
 
 ## Usage
 
-1.  **Configure ADB:**
+1. Connect your emulator/device and verify `adb devices` works.
+2. Edit `config/settings.yaml` for your setup.
+3. Run inside the virtual environment:
+   ```bash
+   python main.py
+   ```
 
-    Ensure that ADB is properly configured and your device/emulator is connected. You might need to specify the device IP address in the `config/settings.yaml` file (default configuration is 127.0.0.1:5555 for BlueStacks).
+A manual screenshot helper is available for debugging:
+```bash
+python screenshot.py
+```
+It uses `adb_path`, `device_ip`, and `screenshot_path` from `config/settings.yaml` and writes `Screenshots/screen.png`.
 
-2. **Modify config/settings.yaml for usage**
+## Points to Note
 
-3.  **Run the script inside venv:**
+1. **Templates and theme**
+   - The bot uses the game's dark theme icons. A different theme can break navigation; replace affected templates (for example `Templates/base-icon.png`) or place overrides in `config/user_templates/`.
+   - Screenshots and logs are ignored by git.
 
-    ```bash
-    python main.py
-    ```
-    or if that fails,
-    ```bash
-    python3 main.py
-    ```
+2. **Adaptive waits**
+   - `utils/adaptive_waits.py` contains learned/static timings. If you change fixed UI timings and need a fresh start, delete `config/adaptive_waits.pkl`.
 
-## Points to Note (IMPORTANT) 
+3. **Operator swapping**
+   - Worker names/categories are matched with `Templates/char-name-*.png` and `Templates/operator-categories-*-icon.png`.
+   - To add an operator: place the name template PNG in `Templates/`, add its category icon if missing, register the `(category, template_name)` tuple in `WorkerConfig.WORKERS` in `tasks/handle_trading_posts.py`, and run the offline tests (they verify every template mapping).
+   - Closing the full worker panel uses Android BACK because the panel's top-left back button does not respond.
 
-1. **Personal Project Disclaimer:**
-   This project was developed as an experiment and may **not work** for others at once.
+4. **Timer reading and OCR**
+   - Order timers are read fast by matching `Templates/timer-digit-0..9.png`; EasyOCR is only a fallback.
+   - EasyOCR is initialized eagerly at startup (roughly 5-10 seconds on CPU), so the first OCR fallback does not stall mid-swap.
 
-   * If issues occur, check the logs:
+5. **Login validation**
+   - Validation runs after waking before a curse, never before sleeping and never before uncurse.
+   - Close-timer trading posts share one validation; failed validation schedules a retry instead of cursing.
 
-     ```
-     logs/ark_curser.log
-     ```
+6. **Logs**
+   - Logs rotate at startup and are written to `logs/ark_curser.log` (plus numbered backups).
+   - Displayed times include seconds, for example `9:41:34 AM`.
 
-2. **Potential Points of Failure**
+## Development and Tests
 
-   1. **Home Screen Themes/Base Icon Template:** The appearance of "Base" icon on the game's home screen changes based on the applied theme. This icon is essential in order to enter the base. By default, this project uses the game's **dark theme** icons for its templates. Using a different theme will break it. 
-   
-        **Fix:** Create the correct base-icon template for the applied theme (and for the other icons wherever applicable):
-        ```
-        Templates/base-icon.png
-        ```
-        
-        
-   2. **Hardcoded Delays:** Despite having an adaptive optimizer mechanism for the wait timers, many `static_wait` calls are used for waits during interactions and loading screens which shouldn't be optimized. These depend on your system’s response times. 
-    
-        **Fix:** **Adjust those wait timers** in 
-        ```
-        utils/adaptive_waits.py
-        ``` 
-        Now to load the changed timings freshly, remember to delete the save file containing the optimized timings from earlier:
-        ```
-        config/adaptive_waits.pkl
-        ``` 
+Run the offline test suite (no emulator, network, or EasyOCR initialization required):
+```bash
+python -m unittest discover -s tests -v
+```
 
-   3. Many more such points beyond the scope of this readme.
-   
+Syntax check modified files:
+```bash
+python -m py_compile <file>
+```
 
-3. **Trading Post Worker Swapping**
-
-   * Worker swapping uses worker name and category templates for matching and speeding-up swaps.
-   * To add your own workers:
-
-     1. Place the worker's name template PNG in the `Templates/` directory.
-     2. Place the worker's category icon if it does not already exist.
-     3. Update the dictionary in `tasks/handle_trading_posts.py` with the new worker’s details.
+- `AGENTS.md` describes the repository architecture, critical timing/validation invariants, pitfalls, and pre-push checklist.
+- `docs/flow-optimization-notes.md` records observed game navigation and which optimizations were intentionally kept or avoided.
+- Be careful when testing against a live emulator: the game state is shared with your normal play session; restore the screen when done.

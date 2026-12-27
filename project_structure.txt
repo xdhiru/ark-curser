@@ -3,30 +3,50 @@
 ## Project Structure
 
 ark-curser/
-│
-├── main.py                 # Main application entry point - initializes ark_curser and orchestrates tasks
-├── screenshot.py           # Utility script for manual screenshot capture and debugging
-├── requirements.txt        # Python dependencies (easyocr, pyyaml, opencv-python, numpy, etc)
-├── README.md               # Project documentation and setup instructions
-│
-├── utils/                  # Core utility modules
-│   ├── adb.py              # ADB device communication (tap, swipe, screenshot, device status)
-│   ├── vision.py           # Template matching and image detection using OpenCV
-│   ├── ocr.py              # OCR operations for timer scanning and text extraction (EasyOCR)
-│   ├── logger.py           # Centralized logging system (console INFO+, file DEBUG+)
-│   ├── time_helper.py      # IST time formatting, remaining time calculation, and scheduling
-│   ├── config_loader.py    # YAML configuration loader and validator
-│   └── __init__.py         # Package initialization
-│
-├── tasks/                  # Automation task modules
-│   ├── navigation.py       # Screen navigation (reach_home, reach_base, find_trading_posts)
-│   ├── handle_trading_posts.py  # TradingPost class and cursing protocol orchestration
-│   └── __init__.py         # Package initialization
-│
-├── logs/
-│   └── ark_curser.log
-│    
-└── config/                 # Configuration management
-    ├── settings.yaml       # Main configuration (screen coordinates, paths, GPU settings, timeouts)
-    └── user_templates/     # User-customizable template images (overrides core templates)
-
+|-- main.py                  # Entry point: startup OCR init, ADB validation, starts trading post automation
+|-- screenshot.py            # Manual screenshot helper using config adb_path/device_ip
+|-- requirements.txt         # Python dependencies
+|-- README.md                # Setup, configuration, usage, and development notes
+|-- AGENTS.md                # Coding-agent guide: architecture, invariants, pitfalls, checklist
+|-- .gitignore
+|-- LICENSE.txt
+|
+|-- config/
+|   |-- settings.yaml        # Main configuration (ADB, timing, coordinates, logging, adaptive waits)
+|   `-- user_templates/      # Optional template overrides (user_templates/<name>.png)
+|       (adaptive_waits.pkl is generated at runtime and gitignored)
+|
+|-- docs/
+|   `-- flow-optimization-notes.md  # Live UI flow observations and optimization triage
+|
+|-- tasks/
+|   |-- handle_trading_posts.py   # WorkerConfig, TradingPost actions, scheduling protocol, drones
+|   `-- navigation.py             # Screen checks, login flow, base/TP navigation, recovery
+|
+|-- utils/
+|   |-- adb.py               # ADB connection, screenshots, cache invalidation, taps/swipes/back
+|   |-- vision.py            # Template loading, ROI-hinted matching, multi-template search
+|   |-- ocr.py               # EasyOCR wrapper, timer digit templates, fuzzy name resolution
+|   |-- click_helper.py      # Static/adaptive waits and retrying click helpers
+|   |-- adaptive_waits.py    # Learned wait-time optimizer singleton
+|   |-- config_loader.py     # Cached YAML config loader
+|   |-- time_helper.py       # IST formatting with seconds and remaining-time strings
+|   |-- stability.py         # Screen motion/stability helpers
+|   `-- logger.py            # Rotating file logging + console output
+|
+|-- Templates/
+|   |-- char-name-*.png      # Operator name templates
+|   |-- timer-digit-0..9.png # Order timer digit templates
+|   |-- operator-categories-*-icon.png
+|   `-- *.png                # UI screen/button templates
+|
+|-- tests/
+|   |-- test_config.py       # Settings keys, template path, category coordinates
+|   |-- test_ocr_timer.py    # Timer digit fast path, parsing, fuzzy worker names
+|   |-- test_protocol.py     # Fake-clock curse/uncurse scheduling and login validation
+|   |-- test_time_helper.py  # Log time formatting and remaining-time strings
+|   |-- test_vision.py       # ROI matching and template search
+|   `-- test_workers.py      # WorkerConfig <-> template coverage
+|
+|-- logs/                    # Runtime logs (gitignored)
+`-- Screenshots/             # Manual screenshot output (gitignored)

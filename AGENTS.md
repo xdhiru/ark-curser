@@ -19,7 +19,7 @@ Target environment: Android emulator at **1920x1080 (16:9)** with the game's **d
 - Run bot: `python main.py` (Windows local: `.\venv\Scripts\python.exe main.py`)
 - Debug screenshot helper: `python screenshot.py` (writes `Screenshots/screen.png`)
 - Syntax check modified files: `python -m py_compile <file>`
-- There is currently no committed automated test suite. Prefer offline/fake-clock tests for protocol/timing changes; if touching a live emulator, state is shared with the user's game session.
+- Run offline tests: `python -m unittest discover -s tests -v` (sets `ARK_CURSER_TEST_MODE=1`, which makes `utils/logger.py` skip log rotation/file writes and quiet console logging). Prefer offline/fake-clock tests for protocol/timing changes; if touching a live emulator, state is shared with the user's game session and must be restored afterward.
 
 `config/settings.yaml` is loaded once and cached by `utils/config_loader.py`; restart the process after editing it.
 
@@ -38,9 +38,11 @@ Target environment: Android emulator at **1920x1080 (16:9)** with the game's **d
 - `utils/click_helper.py` — `static_wait`, `adaptive_wait`, `wait_until`, template/region click retry helpers.
 - `utils/adaptive_waits.py` — singleton `wait_optimizer`; learned/static wait timings saved to `config/adaptive_waits.pkl` (ignored by git).
 - `utils/time_helper.py` — IST formatted timestamps (with seconds) and remaining-time strings.
-- `utils/logger.py`, `utils/config_loader.py`, `utils/stability.py` — logging, YAML config, motion checks.
-- `Templates/` — core UI/operator templates; `config/user_templates/` overrides core templates at runtime.
+- `utils/logger.py`, `utils/config_loader.py`, `utils/stability.py` — logging (supports `ARK_CURSER_TEST_MODE=1`), YAML config, motion checks.
+- `Templates/` — core UI/operator templates (directory configured by `template_path`); `config/user_templates/` overrides core templates at runtime.
+- `tests/` — offline `unittest` suite (config, timer OCR, protocol scheduling with fake clock, time formatting, vision, worker template coverage).
 - `docs/flow-optimization-notes.md` — notes on observed game navigation and which optimizations were intentionally kept/avoided.
+- `README.md`, `AGENTS.md`, `project_structure.txt` — user docs, agent guide, and project tree.
 
 ## Critical behavior and invariants
 
@@ -63,6 +65,8 @@ Do not break these without explicit user direction and testing:
 
 ## Configuration notes
 
+- `adb_path` defaults to portable `"adb"`; users can set a full path in `config/settings.yaml`.
+- `template_path` configures the core templates directory (`Templates/` by default) and is honored by `utils/vision.py`.
 - Fixed-position buttons use direct taps via `screen_coordinates` in `config/settings.yaml`; dynamic elements use template matching.
 - `worker_grid_region` left edge must stay at/before `~590` so partially clipped first-column names (e.g. `x~623`) match; right edge stops before the category sidebar.
 - `screencap_method: auto` benchmarks `raw_gzip` vs `png` once and picks fastest; cache TTL is short and cleared on any tap/swipe/back.
@@ -91,8 +95,8 @@ Do not break these without explicit user direction and testing:
 
 ## Pre-push checklist
 
-1. Run `python -m py_compile` on all modified Python files.
-2. Run/update offline tests for changed timing, formatting, vision/OCR, or scheduler logic.
+1. Run `python -m unittest discover -s tests -v` and keep all tests passing (add tests for changed behavior).
+2. Run `python -m py_compile` on all modified Python files.
 3. Verify `WorkerConfig.WORKERS` ↔ `Templates/char-name-*.png` mapping if worker templates changed.
 4. Check `git status` — do not commit `logs/`, `Screenshots/`, `config/adaptive_waits.pkl`, or machine-specific scratch files.
 5. If live emulator verification was needed, restore the game screen and report what was touched.
