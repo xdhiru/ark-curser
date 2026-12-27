@@ -57,6 +57,33 @@ class TestTimerOCR(unittest.TestCase):
         self.assertLess(cropped.shape[1], image.shape[1])
         self.assertGreater(cropped.size, 0)
 
+    def test_timer_digit_templates_use_configured_dirs_and_user_override(self):
+        import shutil
+        import tempfile
+        import utils.ocr as ocr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            user_dir = tmp_path / "user_templates"
+            core_dir = tmp_path / "custom_templates"
+            user_dir.mkdir()
+            shutil.copytree(TEMPLATES, core_dir)
+            override = cv2.imread(str(TEMPLATES / "timer-digit-1.png"), cv2.IMREAD_GRAYSCALE)
+            cv2.imwrite(str(user_dir / "timer-digit-0.png"), override)
+
+            old_cached = ocr._DIGIT_TEMPLATES
+            try:
+                ocr._DIGIT_TEMPLATES = {}
+                loaded = ocr._load_timer_digit_templates([user_dir, core_dir])
+                self.assertEqual(len(loaded), 10)
+                self.assertTrue(np.allclose(loaded["0"], loaded["1"]))
+                # Core digit 0 differs from the user override (digit 1 image)
+                self.assertFalse(np.allclose(loaded["0"], ocr._normalize_digit_glyph(
+                    cv2.imread(str(core_dir / "timer-digit-0.png"), cv2.IMREAD_GRAYSCALE)
+                )))
+            finally:
+                ocr._DIGIT_TEMPLATES = old_cached
+
     def test_resolve_known_text_fuzzy_match(self):
         self.assertEqual(resolve_known_text("P0zemka", ["Pozemka", "Jaye"]), "Pozemka")
         self.assertEqual(resolve_known_text("proviso", ["Proviso", "Quartz"]), "Proviso")

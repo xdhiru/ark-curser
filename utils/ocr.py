@@ -17,11 +17,27 @@ from utils.logger import logger
 USE_GPU = get_config_value("use_gpu", False)
 _reader = None
 
-# Timer digit templates (fixed-font digits captured from the order timer)
-_TIMER_DIGIT_DIR = Path(__file__).resolve().parents[1] / "Templates"
+# Timer digit templates (fixed-font digits captured from the order timer).
+# Resolved through template_path with config/user_templates overriding core.
+_BASE_DIR = Path(__file__).resolve().parents[1]
 _TIMER_DIGIT_SIZE = (20, 28)
 _TIMER_DIGIT_MIN_SCORE = 0.55
 _DIGIT_TEMPLATES: dict = {}
+
+
+def _timer_digit_dirs() -> List[Path]:
+    return [
+        _BASE_DIR / "config" / "user_templates",
+        _BASE_DIR / str(get_config_value("template_path", "Templates")),
+    ]
+
+
+def _find_timer_digit_path(digit: int, dirs: Optional[List[Path]] = None) -> Optional[Path]:
+    for folder in (dirs if dirs is not None else _timer_digit_dirs()):
+        path = Path(folder) / f"timer-digit-{digit}.png"
+        if path.exists():
+            return path
+    return None
 
 # Regex
 _DIGITS = re.compile(r'[^0-9]')
@@ -104,13 +120,13 @@ def _parse_hhmmss(text: str) -> Optional[int]:
     return total
 
 
-def _load_timer_digit_templates() -> dict:
+def _load_timer_digit_templates(dirs: Optional[List[Path]] = None) -> dict:
     if _DIGIT_TEMPLATES:
         return _DIGIT_TEMPLATES
     for digit in range(10):
-        path = _TIMER_DIGIT_DIR / f"timer-digit-{digit}.png"
-        if not path.exists():
-            logger.warning(f"Timer digit template missing: {path}")
+        path = _find_timer_digit_path(digit, dirs=dirs)
+        if path is None:
+            logger.warning(f"Timer digit template missing: timer-digit-{digit}.png")
             continue
         img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if img is None:
