@@ -64,9 +64,20 @@ def tap_coord(key: str) -> bool:
 # 1. State Checks (reuse cached screenshot; cache is invalidated on every input)
 # ==============================================================================
 
+def _state_screenshot(retries: int = 1) -> Optional[object]:
+    """Get a screenshot for a state check, retrying briefly on transient capture failure."""
+    shot = get_cached_screenshot()
+    for _ in range(retries):
+        if shot is not None:
+            return shot
+        time.sleep(0.05)
+        shot = get_cached_screenshot(force_fresh=True)
+    return shot
+
+
 def is_home_screen() -> bool:
     """Check if currently on home screen."""
-    screenshot = get_cached_screenshot()
+    screenshot = _state_screenshot()
     if screenshot is None:
         return False
     return template_present(screenshot, "settings-icon")
@@ -74,7 +85,7 @@ def is_home_screen() -> bool:
 
 def is_base() -> bool:
     """Check if currently at base view (looking for Overview icon)."""
-    screenshot = get_cached_screenshot()
+    screenshot = _state_screenshot()
     if screenshot is None:
         return False
     return template_present(screenshot, "base-overview-icon")
@@ -82,7 +93,7 @@ def is_base() -> bool:
 
 def is_inside_tp(screenshot=None) -> bool:
     """Check if currently at trading post view."""
-    shot = screenshot if screenshot is not None else get_cached_screenshot()
+    shot = screenshot if screenshot is not None else _state_screenshot()
     if shot is None:
         return False
     return template_present(shot, "check-if-inside-tp")
@@ -90,7 +101,7 @@ def is_inside_tp(screenshot=None) -> bool:
 
 def is_workers_section_open(screenshot=None) -> bool:
     """Check if the trading post worker selection panel is visible."""
-    shot = screenshot if screenshot is not None else get_cached_screenshot()
+    shot = screenshot if screenshot is not None else _state_screenshot()
     if shot is None:
         return False
     if find_best_match(shot, "tp-workers-confirm-button", region=WORKERS_CONFIRM_REGION):
@@ -234,7 +245,7 @@ def switch_tp_from_detail(tab_id: int, timeout: Optional[float] = None) -> bool:
 
 def is_base_overview_open() -> bool:
     """Check if base overview menu is open (Trading post icons visible)."""
-    screenshot = get_cached_screenshot()
+    screenshot = _state_screenshot()
     if screenshot is None:
         return False
     return template_present(screenshot, "trading-post-icon-small")
@@ -265,7 +276,7 @@ def describe_screen(screenshot=None) -> str:
 
 def is_login_expired() -> bool:
     """Check for login-expired-prompt in current screen."""
-    screenshot = get_cached_screenshot()
+    screenshot = _state_screenshot()
     if screenshot is None:
         return False
     return template_present(screenshot, "login-expired-prompt")
@@ -273,7 +284,7 @@ def is_login_expired() -> bool:
 
 def is_login_screen() -> bool:
     """Check if the game title/login screen is showing."""
-    screenshot = get_cached_screenshot()
+    screenshot = _state_screenshot()
     if screenshot is None:
         return False
     return template_present(screenshot, "login-start-button")
