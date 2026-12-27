@@ -24,6 +24,16 @@ class TestLogTimezone(unittest.TestCase):
             self.assertFalse(main.exists())
             self.assertEqual(list(Path(tmp).glob("ark_curser.log*")), [])
 
+    def test_zero_backup_count_removes_backups_when_main_log_missing(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "ark_curser.log.1").write_text("older", encoding="utf-8")
+            (Path(tmp) / "ark_curser.log.2").write_text("old", encoding="utf-8")
+            rotate_logs_on_startup(Path(tmp) / "ark_curser.log", backups=0, auto_delete=True)
+            self.assertEqual(list(Path(tmp).glob("ark_curser.log*")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

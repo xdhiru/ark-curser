@@ -38,13 +38,13 @@ def rotate_logs_on_startup(log_file: Path, backups: int, auto_delete: bool):
         auto_delete: If True, deletes files exceeding 'backups' count.
                      If False, keeps shifting files indefinitely.
     """
-    if not log_file.exists():
+    prefix = log_file.name + "."
+    if not log_file.exists() and not (auto_delete and backups <= 0):
         return
 
     # 1. Detect highest existing index to handle generic shifting
     # Finds ark_curser.log.1, .2, .15, etc.
     existing_indexes = []
-    prefix = log_file.name + "."
     for p in log_file.parent.glob(f"{prefix}*"):
         try:
             # Extract suffix (e.g., '1' from 'ark_curser.log.1')
@@ -65,6 +65,9 @@ def rotate_logs_on_startup(log_file: Path, backups: int, auto_delete: bool):
             os.remove(log_file)
         except OSError:
             pass
+        return
+
+    if not log_file.exists():
         return
 
     # 2. Determine the range to shift
