@@ -26,7 +26,6 @@ from tasks.navigation import (
 from utils.ocr import (
     read_text_from_image,
     read_timer_from_region,
-    find_text_coordinates,
     resolve_known_text,
 )
 from utils.adb import adb_tap, adb_back_key, get_cached_screenshot, slow_swipe_left
@@ -34,7 +33,6 @@ from utils.logger import logger
 from utils.time_helper import get_ist_time_and_remaining
 from utils.vision import (
     find_best_match,
-    find_best_template_in_region,
     find_templates_in_region,
     template_present,
 )
@@ -73,6 +71,7 @@ WORKER_CARD_BORDER_ROWS = tuple(
 WORKER_CARD_BORDER_TOLERANCE = int(
     SCREEN_COORDS.get('worker_selection_border_tolerance', 8)
 )
+WORKER_TEMPLATE_MIN_MARGIN = float(get_config_value('worker_template_min_margin', 0.03))
 
 
 def _worker_selection_border_mask(image: np.ndarray) -> np.ndarray:
@@ -383,29 +382,60 @@ class TradingPost:
             SCREEN_COORDS['productivity_worker_2_region'],
             SCREEN_COORDS['productivity_worker_3_region'],
         ]
+        used_names: Set[str] = set()
 
         for region in regions:
-            template_name, _ = find_best_template_in_region(
+            ranked = find_templates_in_region(
                 screenshot,
                 WorkerConfig.TEMPLATE_NAMES,
                 region=tuple(region),
                 threshold=0.78,
             )
-            worker_name = WorkerConfig.TEMPLATE_TO_NAME.get(template_name) if template_name else None
+            candidates = sorted(
+                ranked.items(), key=lambda item: item[1]["confidence"], reverse=True
+            )
+            candidates = [
+                (tpl, match)
+                for tpl, match in candidates
+                if WorkerConfig.TEMPLATE_TO_NAME.get(tpl) not in used_names
+            ]
+
+            worker_name = None
+            if candidates:
+                top_tpl, top_match = candidates[0]
+                runner_up_score = (
+                    candidates[1][1]["confidence"] if len(candidates) > 1 else 0.0
+                )
+                if top_match["confidence"] - runner_up_score >= WORKER_TEMPLATE_MIN_MARGIN:
+                    worker_name = WorkerConfig.TEMPLATE_TO_NAME.get(top_tpl)
 
             if not worker_name:
                 worker_text = read_text_from_image(screenshot, *region)
                 if worker_text:
-                    worker_name = resolve_known_text(worker_text, WorkerConfig.KNOWN_NAMES) or worker_text
+                    worker_name = resolve_known_text(worker_text, WorkerConfig.KNOWN_NAMES)
 
-            if worker_name:
-                self.productivity_workers.append(worker_name)
-            else:
-                self.logger.warning(f"Could not identify worker in region {region}")
+            if not worker_name:
+                self.logger.error(
+                    f"Could not identify a registered worker in region {region} "
+                    f"(ambiguous or unreadable name)"
+                )
+                self.productivity_workers = []
+                return False, 0
+
+            if worker_name in used_names:
+                self.logger.error(
+                    f"Worker '{worker_name}' identified in multiple slots; aborting"
+                )
+                self.productivity_workers = []
+                return False, 0
+
+            used_names.add(worker_name)
+            self.productivity_workers.append(worker_name)
 
         self.logger.info(f"Saved workers: {self.productivity_workers}")
-        if len(self.productivity_workers) != len(regions):
-            self.logger.error("Could not identify all productivity workers")
+        if len(set(self.productivity_workers)) != len(regions):
+            self.logger.error("Could not identify three distinct productivity workers")
+            self.productivity_workers = []
             return False, 0
         return True, 0
 
@@ -550,67 +580,25 @@ class TradingPost:
             self.logger.warning(f"Failed to find {name}")
         return not pending
 
-    def _find_and_select_ocr_worker(self, target: str) -> bool:
-        swipes = 0
-        while True:
-            screenshot = get_cached_screenshot(force_fresh=True)
-            coords = find_text_coordinates(
-                target, screenshot=screenshot, region=WORKER_GRID_REGION
-            )
-            if coords:
-                match = {"x": coords[0][0], "y": coords[0][1]}
-                for attempt in range(WORKER_SELECTION_MAX_ATTEMPTS):
-                    screenshot = get_cached_screenshot(force_fresh=True)
-                    if is_worker_card_selected(screenshot, match):
-                        return True
-                    self.logger.debug(
-                        f"Clicking OCR target '{target}' at "
-                        f"({match['x']}, {match['y']}) (attempt {attempt + 1})"
-                    )
-                    if not adb_tap(match["x"], match["y"]):
-                        self.logger.warning(
-                            f"OCR target tap failed for '{target}' at "
-                            f"({match['x']}, {match['y']})"
-                        )
-
-                    def selected() -> bool:
-                        frame = get_cached_screenshot()
-                        return frame is not None and is_worker_card_selected(frame, match)
-
-                    if adaptive_wait(
-                        "worker_selection_feedback",
-                        selected,
-                        timeout=WORKER_SELECTION_TIMEOUT,
-                    ):
-                        return True
-                    self.logger.warning(
-                        f"OCR worker selection not confirmed for '{target}' "
-                        f"(attempt {attempt + 1})"
-                    )
-                return False
-
-            if swipes >= WORKER_SEARCH_MAX_SWIPES:
-                break
-
-            slow_swipe_left()
-            swipes += 1
-
-        return False
-
     def _select_workers(self, worker_names: Iterable[str]) -> bool:
-        names = [n for n in worker_names if n and n != "Unknown"]
+        names = [n for n in worker_names if n]
         if not names:
             return False
 
-        known_groups: 'OrderedDict[str, List[Tuple[str, str]]]' = OrderedDict()
-        ocr_names: List[str] = []
+        unknown = [name for name in names if name not in WorkerConfig.WORKERS]
+        if unknown:
+            self.logger.error(
+                f"Refusing to select unregistered worker name(s): {unknown}"
+            )
+            return False
+        if len(set(names)) != len(names):
+            self.logger.error(f"Refusing to select duplicate worker(s): {names}")
+            return False
 
+        known_groups: 'OrderedDict[str, List[Tuple[str, str]]]' = OrderedDict()
         for worker_name in names:
-            if worker_name in WorkerConfig.WORKERS:
-                category, template_name = WorkerConfig.WORKERS[worker_name]
-                known_groups.setdefault(category, []).append((worker_name, template_name))
-            else:
-                ocr_names.append(worker_name)
+            category, template_name = WorkerConfig.WORKERS[worker_name]
+            known_groups.setdefault(category, []).append((worker_name, template_name))
 
         self._sort_workers()
 
@@ -621,21 +609,6 @@ class TradingPost:
             static_wait("category_filter_switch")
             if not self._select_known_targets(targets):
                 return False
-
-        if ocr_names:
-            success, _ = click_template(
-                "operator-categories-all-icon",
-                timing_key="category_filter_switch",
-                wait_after=False,
-            )
-            if not success:
-                self.logger.error("Failed to switch to ALL category for OCR workers")
-                return False
-            static_wait("category_filter_switch")
-            for worker_name in ocr_names:
-                if not self._find_and_select_ocr_worker(worker_name):
-                    self.logger.error(f"Failed to select {worker_name} (OCR)")
-                    return False
 
         return True
 
