@@ -6,6 +6,7 @@ import logging
 import sys
 import os
 import glob
+import datetime
 from pathlib import Path
 from utils.config_loader import get_config_value
 
@@ -14,6 +15,12 @@ LOGS_DIR = Path(__file__).resolve().parents[1] / "logs"
 LOGS_DIR.mkdir(exist_ok=True)
 
 MAIN_LOG_FILE = LOGS_DIR / "ark_curser.log"
+_IST_TIMEZONE = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+
+
+def _ist_log_converter(timestamp):
+    """Format log timestamps in IST to match event times in logs."""
+    return datetime.datetime.fromtimestamp(timestamp, _IST_TIMEZONE).timetuple()
 
 # Load Configuration (Defaults: True, 10)
 AUTO_DELETE = get_config_value("logging.auto_delete", True)
@@ -100,18 +107,22 @@ if not logger.handlers:
     # 2. Console Handler (INFO, quiet in test mode)
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(logging.CRITICAL if TEST_MODE else logging.INFO)
-    console_handler.setFormatter(logging.Formatter(
+    console_formatter = logging.Formatter(
         "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S"
-    ))
+    )
+    console_formatter.converter = _ist_log_converter
+    console_handler.setFormatter(console_formatter)
     logger.addHandler(console_handler)
 
     if not TEST_MODE:
         # 3. File Handler (DEBUG) - creates a FRESH file after rotation
         file_handler = logging.FileHandler(MAIN_LOG_FILE, mode='w', encoding='utf-8')
         file_handler.setLevel(logging.DEBUG)
-        file_handler.setFormatter(logging.Formatter(
+        file_formatter = logging.Formatter(
             "%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s",
             datefmt="%Y-%m-%d %H:%M:%S"
-        ))
+        )
+        file_formatter.converter = _ist_log_converter
+        file_handler.setFormatter(file_formatter)
         logger.addHandler(file_handler)
