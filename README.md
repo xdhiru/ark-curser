@@ -10,6 +10,7 @@ Python + ADB automation for Arknights base trading posts.
 - Uses drones to finish an order immediately when another trading post's event falls inside the conflict window (`curse_conflict_threshold`).
 - Validates the login session after waking, right before the first curse of a close-timer group, and logs in again if the session expired.
 - Optionally stays inside the trading post between curse and uncurse (`stay_inside_tp`) instead of re-navigating.
+- Experiment: when already on a trading post detail page, can jump directly to another trading post via its left-sidebar `01/02/03` tab (`direct_tp_switch`), falling back to the normal base navigation if the switch does not confirm.
 - Adaptive wait timing (`utils/adaptive_waits.py`) learns open-loop static/animation delay timings and saves them to `config/adaptive_waits.pkl`. Condition waits (screen loads, selection/deselect/confirm states) are closed-loop polls with no pre-sleep; see `docs/wait-audit.md`.
 - Fast screenshots via automatic `raw_gzip` vs `png` benchmarking, screenshot caching, ROI-hinted template matching, timer digit-template recognition, and template-based operator name lookup.
 - Startup EasyOCR initialization with EasyOCR kept as fallback for unknown text.
@@ -70,6 +71,8 @@ Important keys:
 | `uncurse_delay` | Delay after order completion before restoring workers |
 | `curse_conflict_threshold` | Time window used for close-timer groups and drone conflicts |
 | `stay_inside_tp` | Stay at the cursed TP until uncurse |
+| `direct_tp_switch` | Use left-sidebar TP tabs (01/02/03) to switch TPs directly from a TP detail page |
+| `tp_direct_switch_timeout` | Max seconds to confirm a direct sidebar TP switch before falling back |
 | `worker_search_max_swipes` | Max worker-list swipes while searching for an operator |
 | `currently_testing` | Shortens the curse buffer to 2s for manual testing |
 

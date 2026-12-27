@@ -66,6 +66,17 @@ class TestSettings(unittest.TestCase):
         self.assertLess(rows[0], rows[1])
         self.assertGreater(coords["worker_selection_border_tolerance"], 0)
 
+    def test_direct_tp_switch_config_present(self):
+        self.assertIn("direct_tp_switch", self.settings)
+        self.assertGreater(self.settings["tp_direct_switch_timeout"], 0)
+        coords = self.settings["screen_coordinates"]
+        positions = coords["tp_sidebar_tab_positions"]
+        self.assertGreaterEqual(len(positions), 3)
+        for pos in positions:
+            self.assertEqual(len(pos), 2)
+        self.assertEqual(len(coords["tp_sidebar_active_x_range"]), 2)
+        self.assertGreater(coords["tp_sidebar_active_min_cyan_fraction"], 0)
+
 
     def test_production_timing_matches_code_constants(self):
         from tasks.handle_trading_posts import (

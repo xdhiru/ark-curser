@@ -22,6 +22,7 @@ from tasks.navigation import (
     is_login_expired,
     tap_coord,
     describe_screen,
+    switch_tp_from_detail,
 )
 from utils.ocr import (
     read_text_from_image,
@@ -54,6 +55,7 @@ CURSE_PRELAY = float(get_config_value('curse_prelay', 40))
 UNCURSE_DELAY = float(get_config_value('uncurse_delay', 10))
 CURSE_CLUSTER_WINDOW = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)
 STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
+DIRECT_TP_SWITCH = bool(get_config_value('direct_tp_switch', True))
 WORKER_SEARCH_MAX_SWIPES = int(get_config_value('worker_search_max_swipes', 6))
 WORKER_CONFIRM_TIMEOUT = float(get_config_value('worker_confirmation_timeout', 20))
 WORKER_CONFIRM_RETAP_INTERVAL = float(get_config_value('worker_confirmation_retap_interval', 2.0))
@@ -228,6 +230,14 @@ class TradingPost:
         # Operator panel doesn't respond to the back arrow; close it first
         if is_workers_section_open():
             self._cancel_worker_section()
+
+        # Shortcut: when already on another TP detail page, switch via the left
+        # sidebar 01/02/03 tab instead of going back to base and re-entering.
+        if DIRECT_TP_SWITCH and switch_tp_from_detail(self.id):
+            TradingPost._stationed_tp_id = self.id
+            self.logger.info(f"Switched directly to TP {self.id} via sidebar tab")
+            yield True
+            return
 
         if not reach_base_left_side():
             self.logger.error(f"Failed to navigate to base. Screen: {describe_screen()}")

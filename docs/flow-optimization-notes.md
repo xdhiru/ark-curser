@@ -79,6 +79,20 @@ Recorded while navigating the live emulator (2026-12-26) to capture Rosmontis an
    - `is_inside_tp` / confirm / deselect ROI checks work and are ~1ms; keep using cached frames and
      invalidating cache on input.
 
+## Direct TP switching experiment (2026-12-27)
+
+- The TP detail page (`check-if-inside-tp` present) shows a left sidebar list of the base's trading
+  posts as rows `01`, `02`, (`03` with three TPs).
+- Tapping another row switches the detail page directly to that TP (title/timer/assigned workers
+  update) without leaving to the base overview and re-entering.
+- Tab row centers observed at 1920x1080: `01` ~`(90, 318)`, `02` ~`(90, 440)`; `03` estimated at
+  `(90, 562)` if a third TP is added. The active row is filled cyan in its left number box
+  (`x≈0..95`), which is used to verify the switch.
+- Implemented as `direct_tp_switch` / `switch_tp_from_detail()`: used from `_ensure_inside_tp` when
+  already on a TP detail page, with the existing base-navigation path as fallback if it cannot
+  confirm within `tp_direct_switch_timeout` (3s). Live-tested between `01` ↔ `02`: switch confirmed
+  in ~0.55–0.65s after one tab tap (excluding first startup benchmark).
+
 ## Triage: direct optimization vs UI/UX edge-case protection
 
 Applied as direct optimizations:

@@ -15,11 +15,30 @@ from utils.config_loader import get_config_value
 from utils.logger import logger
 from typing import Optional, List, Dict, Callable, Union, Tuple
 import time
+import numpy as np
 
 SCREEN_COORDS = get_config_value('screen_coordinates', {})
 # ROIs around fixed worker-panel buttons (avoids full-screen template matching)
 WORKERS_CONFIRM_REGION = tuple(SCREEN_COORDS.get('tp_workers_confirm_region', [1550, 960, 1770, 1070]))
 WORKERS_DESELECT_REGION = tuple(SCREEN_COORDS.get('tp_workers_deselect_region', [620, 960, 900, 1070]))
+
+# Left sidebar TP tab geometry on the TP detail page (01/02/03)
+TP_SIDEBAR_TAB_POSITIONS = [
+    (int(pos[0]), int(pos[1]))
+    for pos in SCREEN_COORDS.get(
+        'tp_sidebar_tab_positions', [[90, 318], [90, 440], [90, 562]]
+    )
+]
+TP_SIDEBAR_ACTIVE_X_RANGE = tuple(
+    int(v) for v in SCREEN_COORDS.get('tp_sidebar_active_x_range', [10, 95])
+)
+TP_SIDEBAR_ACTIVE_HALF_HEIGHT = int(
+    SCREEN_COORDS.get('tp_sidebar_active_half_height', 30)
+)
+TP_SIDEBAR_ACTIVE_MIN_CYAN_FRACTION = float(
+    SCREEN_COORDS.get('tp_sidebar_active_min_cyan_fraction', 0.25)
+)
+TP_DIRECT_SWITCH_TIMEOUT = float(get_config_value('tp_direct_switch_timeout', 3.0))
 
 
 def tap_coord(key: str) -> bool:
@@ -66,6 +85,69 @@ def is_workers_section_open(screenshot=None) -> bool:
     if find_best_match(shot, "tp-workers-confirm-button", region=WORKERS_CONFIRM_REGION):
         return True
     return find_best_match(shot, "tp-workers-deselect-all-button", region=WORKERS_DESELECT_REGION) is not None
+
+
+def is_tp_sidebar_tab_selected(screenshot, tab_id: int) -> bool:
+    """Check whether left-sidebar TP tab ``tab_id`` (1-based) is highlighted."""
+    if screenshot is None or tab_id < 1 or tab_id > len(TP_SIDEBAR_TAB_POSITIONS):
+        return False
+    try:
+        _, center_y = TP_SIDEBAR_TAB_POSITIONS[tab_id - 1]
+        x1, x2 = TP_SIDEBAR_ACTIVE_X_RANGE
+        top = max(0, int(center_y - TP_SIDEBAR_ACTIVE_HALF_HEIGHT))
+        bottom = min(int(screenshot.shape[0]), int(center_y + TP_SIDEBAR_ACTIVE_HALF_HEIGHT))
+        left = max(0, int(x1))
+        right = min(int(screenshot.shape[1]), int(x2))
+        if bottom <= top or right <= left:
+            return False
+        roi = screenshot[top:bottom, left:right]
+        if roi.ndim != 3 or roi.shape[2] < 3:
+            return False
+        b = roi[:, :, 0].astype(np.int16)
+        g = roi[:, :, 1].astype(np.int16)
+        r = roi[:, :, 2].astype(np.int16)
+        cyan = (b > 170) & (g > 90) & (r < 80) & ((b - r) > 120)
+        return float(cyan.mean()) >= TP_SIDEBAR_ACTIVE_MIN_CYAN_FRACTION
+    except Exception:
+        return False
+
+
+def switch_tp_from_detail(tab_id: int, timeout: Optional[float] = None) -> bool:
+    """Switch directly to another TP tab while already on a TP detail page.
+
+    Returns False (without side effects beyond a failed tap/timeout) when the
+    current screen is not a TP detail page or the tab index is unknown, so
+    callers can fall back to the existing base-navigation path.
+    """
+    if tab_id < 1 or tab_id > len(TP_SIDEBAR_TAB_POSITIONS):
+        return False
+    screenshot = get_cached_screenshot()
+    if screenshot is None:
+        return False
+    if not template_present(screenshot, "check-if-inside-tp"):
+        return False
+    if is_workers_section_open(screenshot):
+        return False
+    if is_tp_sidebar_tab_selected(screenshot, tab_id):
+        return True
+
+    x, y = TP_SIDEBAR_TAB_POSITIONS[tab_id - 1]
+    if not adb_tap(x, y):
+        return False
+
+    def target_tab_active() -> bool:
+        shot = get_cached_screenshot()
+        return (
+            shot is not None
+            and template_present(shot, "check-if-inside-tp")
+            and is_tp_sidebar_tab_selected(shot, tab_id)
+        )
+
+    return adaptive_wait(
+        "tp_direct_switch",
+        target_tab_active,
+        timeout=TP_DIRECT_SWITCH_TIMEOUT if timeout is None else timeout,
+    )
 
 
 def is_base_overview_open() -> bool:
