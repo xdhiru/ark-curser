@@ -48,9 +48,9 @@ from utils.config_loader import get_config_value
 SCREEN_COORDS = get_config_value('screen_coordinates', {})
 TESTING = get_config_value('currently_testing', False)
 
-CURSE_EXECUTION_BUFFER = 2 if TESTING else float(get_config_value('curse_execution_buffer', 18))
+CURSE_EXECUTION_BUFFER = 2 if TESTING else float(get_config_value('curse_execution_buffer', 60))
 CURSE_CONFLICT_THRESHOLD = float(get_config_value('curse_conflict_threshold', 240))
-CURSE_PRELAY = float(get_config_value('curse_prelay', 10))
+CURSE_PRELAY = float(get_config_value('curse_prelay', 40))
 UNCURSE_DELAY = float(get_config_value('uncurse_delay', 10))
 CURSE_CLUSTER_WINDOW = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)
 STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
@@ -72,6 +72,11 @@ WORKER_CARD_BORDER_TOLERANCE = int(
     SCREEN_COORDS.get('worker_selection_border_tolerance', 8)
 )
 WORKER_TEMPLATE_MIN_MARGIN = float(get_config_value('worker_template_min_margin', 0.03))
+if TESTING:
+    logger.warning(
+        "currently_testing is enabled: CURSE_EXECUTION_BUFFER shortened to 2s; "
+        "do not use for production runs"
+    )
 
 
 def _worker_selection_border_mask(image: np.ndarray) -> np.ndarray:

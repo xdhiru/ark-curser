@@ -67,5 +67,38 @@ class TestSettings(unittest.TestCase):
         self.assertGreater(coords["worker_selection_border_tolerance"], 0)
 
 
+    def test_production_timing_matches_code_constants(self):
+        from tasks.handle_trading_posts import (
+            CURSE_EXECUTION_BUFFER,
+            CURSE_PRELAY,
+            CURSE_CONFLICT_THRESHOLD,
+        )
+        if self.settings.get("currently_testing"):
+            self.skipTest("currently_testing overrides buffer")
+        self.assertEqual(self.settings["curse_execution_buffer"], 60)
+        self.assertEqual(self.settings["curse_prelay"], 40)
+        self.assertEqual(CURSE_EXECUTION_BUFFER, 60)
+        self.assertEqual(CURSE_PRELAY, 40)
+        self.assertEqual(CURSE_CONFLICT_THRESHOLD, 240)
+
+    def test_config_loader_fails_fast_on_missing_or_corrupt_config(self):
+        from unittest import mock
+        import utils.config_loader as cl
+
+        original_cache = cl._config_cache
+        try:
+            with mock.patch("builtins.open", side_effect=OSError("missing")):
+                cl._config_cache = None
+                with self.assertRaises(RuntimeError):
+                    cl.load_config()
+            with mock.patch("builtins.open", mock.mock_open(read_data="")), \
+                    mock.patch.object(cl.yaml, "safe_load", return_value=None):
+                cl._config_cache = None
+                with self.assertRaises(RuntimeError):
+                    cl.load_config()
+        finally:
+            cl._config_cache = original_cache
+
+
 if __name__ == "__main__":
     unittest.main()

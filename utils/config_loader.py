@@ -17,12 +17,13 @@ def load_config() -> dict:
         config_path = Path(__file__).resolve().parents[1] / "config" / "settings.yaml"
         try:
             with open(config_path, "r", encoding="utf-8") as f:
-                _config_cache = yaml.safe_load(f)
+                loaded = yaml.safe_load(f)
+            if not isinstance(loaded, dict):
+                raise ValueError(f"config must be a YAML mapping, got {type(loaded).__name__}")
+            _config_cache = loaded
         except Exception as e:
-            # Fallback for safety if file is missing/corrupt
-            print(f"CRITICAL ERROR loading config: {e}")
-            _config_cache = {}
-    
+            raise RuntimeError(f"CRITICAL ERROR loading config {config_path}: {e}") from e
+
     return _config_cache
 
 def get_config_value(key: str, default=None):
