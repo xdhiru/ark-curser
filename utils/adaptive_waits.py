@@ -130,7 +130,9 @@ class WaitOptimizer:
     def save_waits(self):
         if not self.enabled: return
         try:
-            os.makedirs(os.path.dirname(self.save_file), exist_ok=True)
+            parent = os.path.dirname(self.save_file)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             with open(self.save_file, 'wb') as f:
                 pickle.dump({'waits': self.default_waits, 'history': self.history, 'convergence': self.convergence_data}, f)
         except Exception as e:
