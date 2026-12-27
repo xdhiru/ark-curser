@@ -297,19 +297,28 @@ def adb_back_key() -> bool:
 
 
 # --- Optimized Swipes ---
-def swipe_left():
+def swipe_left() -> bool:
     logger.debug("Swiping left")
-    adb_swipe(1650, 535, 700, 535)
+    ok = adb_swipe(1650, 535, 700, 535)
+    if not ok:
+        logger.warning("Left swipe ADB command failed")
     wait_optimizer.static_wait("swipe_completion")
+    return ok
 
 
-def swipe_right():
+def swipe_right() -> bool:
     logger.debug("Swiping right")
-    adb_swipe(700, 535, 1650, 535)
+    ok = adb_swipe(700, 535, 1650, 535)
+    if not ok:
+        logger.warning("Right swipe ADB command failed")
     wait_optimizer.static_wait("swipe_completion")
+    return ok
 
 
-def slow_swipe_left():
+def slow_swipe_left() -> bool:
     logger.debug("Slow swipe left")
-    adb_swipe(1500, 550, 1000, 550, 700)
+    ok = adb_swipe(1500, 550, 1000, 550, 700)
+    if not ok:
+        logger.warning("Slow left swipe ADB command failed")
     wait_optimizer.static_wait("slow_swipe_completion")
+    return ok

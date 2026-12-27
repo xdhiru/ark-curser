@@ -39,6 +39,18 @@ class TestAdbResultPropagation(unittest.TestCase):
             self.assertTrue(adb.adb_swipe(0, 0, 1, 1))
             self.assertTrue(adb.adb_back_key())
 
+    def test_swipe_helpers_report_adb_failure(self):
+        with mock.patch.object(adb, "adb_swipe", return_value=False), \
+                mock.patch.object(adb.wait_optimizer, "static_wait"):
+            self.assertFalse(adb.swipe_left())
+            self.assertFalse(adb.swipe_right())
+            self.assertFalse(adb.slow_swipe_left())
+        with mock.patch.object(adb, "adb_swipe", return_value=True), \
+                mock.patch.object(adb.wait_optimizer, "static_wait"):
+            self.assertTrue(adb.swipe_left())
+            self.assertTrue(adb.swipe_right())
+            self.assertTrue(adb.slow_swipe_left())
+
     def test_device_ready_matches_exact_device(self):
         fake = subprocess.CompletedProcess(["adb"], 0, stdout=b"List of devices attached\n127.0.0.1:5555\tdevice\n", stderr=b"")
         with mock.patch.object(adb, "DEVICE_IP", "127.0.0.1:5555"), \

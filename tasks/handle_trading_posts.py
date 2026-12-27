@@ -575,7 +575,9 @@ class TradingPost:
                 # Selection doesn't move the grid; scroll straight to the next page.
                 if swipes >= WORKER_SEARCH_MAX_SWIPES:
                     break
-                slow_swipe_left()
+                if not slow_swipe_left():
+                    self.logger.error("Failed to swipe worker list; aborting search")
+                    break
                 swipes += 1
                 continue
 
@@ -587,7 +589,9 @@ class TradingPost:
             if swipes >= WORKER_SEARCH_MAX_SWIPES:
                 break
 
-            slow_swipe_left()
+            if not slow_swipe_left():
+                self.logger.error("Failed to swipe worker list; aborting search")
+                break
             swipes += 1
             misses = 0
 

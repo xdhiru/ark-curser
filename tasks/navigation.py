@@ -352,8 +352,12 @@ def reach_base_left_side() -> bool:
             if not reach_base():
                 return False
 
-    swipe_right()
-    swipe_right()
+    if not swipe_right():
+        logger.error("Failed to swipe base to left side")
+        return False
+    if not swipe_right():
+        logger.error("Failed to swipe base to left side")
+        return False
     static_wait("base_left_side_position")
     return True
 
