@@ -63,6 +63,7 @@ def adaptive_wait(
         # Clear cache so the validator captures the current frame (not a stale one)
         clear_screenshot_cache()
         if validator_func():
+            elapsed = time.monotonic() - start
             logger.debug(f"Closed-loop wait '{wait_type}' completed in {elapsed:.2f}s")
             return True
 
