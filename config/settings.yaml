@@ -2,13 +2,15 @@
 currently_testing: false
 
 # Environment Configurations 
-adb_path: "C:/platform-tools/adb.exe"
-screenshot_path: "Screenshots/screen.png"
-template_path: "Templates/"
+adb_path: "adb"             # "adb" if on PATH, or absolute path e.g. C:/platform-tools/adb.exe
+adb_command_timeout: 20     # Max seconds per ADB command
 device_ip: "127.0.0.1:5555"
+screenshot_path: "Screenshots/screen.png"
+template_path: "Templates/" # Core templates directory (relative to repo root)
 use_gpu: false
 screencap_method: "auto"     # auto | raw_gzip | png (auto benchmarks once and picks fastest)
 screenshot_cache_seconds: 0.5  # Reuse frame for chained checks; invalidated on every input
+stability_detection_interval_ms: 250  # Sampling interval for motion/stability checks
 
 # Fine-tunable static Values 
 

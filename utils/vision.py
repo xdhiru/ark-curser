@@ -13,7 +13,7 @@ from utils.config_loader import get_config_value
 # Dynamic Paths
 BASE_DIR = Path(__file__).resolve().parents[1]
 USER_TEMPLATES = BASE_DIR / "config" / "user_templates"
-CORE_TEMPLATES = BASE_DIR / "Templates"
+CORE_TEMPLATES = BASE_DIR / str(get_config_value("template_path", "Templates"))
 
 _CACHE = {}
 _MISSING_TEMPLATES = set()

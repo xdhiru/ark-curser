@@ -16,7 +16,7 @@ def load_config() -> dict:
         # Resolve path relative to this file
         config_path = Path(__file__).resolve().parents[1] / "config" / "settings.yaml"
         try:
-            with open(config_path, "r") as f:
+            with open(config_path, "r", encoding="utf-8") as f:
                 _config_cache = yaml.safe_load(f)
         except Exception as e:
             # Fallback for safety if file is missing/corrupt
