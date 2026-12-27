@@ -176,10 +176,15 @@ def _read_timer_with_digit_templates(crop: np.ndarray) -> Optional[int]:
     digits = []
     for _, glyph in glyphs:
         norm = _normalize_digit_glyph(glyph).ravel()
+        if float(np.std(norm)) < 1e-6:
+            return None
         best_digit = None
         best_score = -1.0
         for digit, tpl in templates.items():
-            score = float(np.corrcoef(norm, tpl.ravel())[0, 1])
+            template_flat = tpl.ravel()
+            if float(np.std(template_flat)) < 1e-6:
+                continue
+            score = float(np.corrcoef(norm, template_flat)[0, 1])
             if np.isfinite(score) and score > best_score:
                 best_score = score
                 best_digit = digit
