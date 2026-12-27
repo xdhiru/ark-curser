@@ -92,6 +92,12 @@ Recorded while navigating the live emulator (2026-12-26) to capture Rosmontis an
   already on a TP detail page, with the existing base-navigation path as fallback if it cannot
   confirm within `tp_direct_switch_timeout` (3s). Live-tested between `01` ↔ `02`: switch confirmed
   in ~0.55–0.65s after one tab tap (excluding first startup benchmark).
+- Callers that benefit automatically: `curse()`, `uncurse()`, `ensure_inside()`,
+  `_update_execution_time()`, protocol pre-uncurse entry while `stay_inside_tp` is enabled, and the
+  initial multi-TP timer scan in `handle_trading_posts()` (the scan no longer returns to base
+  between adjacent TP initializations). This is especially useful when TP timers are within the
+  conflict/closeness threshold: after the first TP is droned and uncursed, the next TP is entered
+  directly via its sidebar tab.
 
 ## Triage: direct optimization vs UI/UX edge-case protection
 

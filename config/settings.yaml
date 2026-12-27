@@ -25,6 +25,7 @@ uncurse_delay: 10         # Swap regular workers back this many seconds after th
 stay_inside_tp: true      # Keep the bot inside the trading post between curse and uncurse
 direct_tp_switch: true    # Experiment: use the left sidebar 01/02/03 tabs on the TP detail page to switch TPs directly
 tp_direct_switch_timeout: 3.0  # Max seconds to confirm a direct sidebar TP switch before falling back to base navigation
+tp_direct_switch_settle_seconds: 0.35  # Wait after header/tab change before requiring fresh timer content
 worker_search_max_swipes: 6      # Max worker-list swipes when searching for an operator
 worker_confirmation_timeout: 20  # Max seconds to wait for the worker panel to close after confirm
 worker_confirmation_retap_interval: 2.0  # Re-tap confirm if the panel is still open after this long
@@ -74,6 +75,7 @@ screen_coordinates:
   # Direct TP switching: left sidebar tab centers on the TP detail page (01/02/03).
   # The active tab is detected by its cyan number box in the left slice of each row.
   tp_sidebar_tab_positions: [[90, 318], [90, 440], [90, 562]]
+  tp_header_identifier_region: [645, 40, 865, 85]  # room ID text in header ("...B101"/"...B201") to confirm switch
   tp_sidebar_active_x_range: [10, 95]
   tp_sidebar_active_half_height: 30
   tp_sidebar_active_min_cyan_fraction: 0.25

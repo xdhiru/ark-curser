@@ -23,6 +23,7 @@ from tasks.navigation import (
     tap_coord,
     describe_screen,
     switch_tp_from_detail,
+    get_active_tp_sidebar_tab,
 )
 from utils.ocr import (
     read_text_from_image,
@@ -189,7 +190,7 @@ class TradingPost:
     _last_validation_time = 0.0
     _last_action_time = 0.0
 
-    def __init__(self, x: int, y: int, tp_id: int):
+    def __init__(self, x: int, y: int, tp_id: Optional[int] = None):
         self.x = x
         self.y = y
         self.id = tp_id
@@ -199,10 +200,14 @@ class TradingPost:
         self._curse_workers_confirmed = False
         self._curse_workers_saved = False
 
-        self.logger = TradingPostAdapter(logger, {'tp_id': tp_id})
+        self.logger = TradingPostAdapter(logger, {'tp_id': tp_id if tp_id is not None else '?'})
 
         self._instances.append(self)
         self._initialize()
+
+    def _set_id(self, tp_id: int):
+        self.id = tp_id
+        self.logger.extra['tp_id'] = tp_id
 
     def _initialize(self):
         self.logger.debug("Initializing")
@@ -233,7 +238,7 @@ class TradingPost:
 
         # Shortcut: when already on another TP detail page, switch via the left
         # sidebar 01/02/03 tab instead of going back to base and re-entering.
-        if DIRECT_TP_SWITCH and switch_tp_from_detail(self.id):
+        if self.id is not None and DIRECT_TP_SWITCH and switch_tp_from_detail(self.id):
             TradingPost._stationed_tp_id = self.id
             self.logger.info(f"Switched directly to TP {self.id} via sidebar tab")
             yield True
@@ -247,6 +252,17 @@ class TradingPost:
         for _ in range(3):
             if self._enter_trading_post():
                 if adaptive_wait("tp_interior_load", is_inside_tp, timeout=10):
+                    if self.id is None:
+                        actual_id = get_active_tp_sidebar_tab()
+                        if actual_id is None:
+                            self.logger.error(
+                                "Entered a trading post but could not identify its sidebar tab number"
+                            )
+                            TradingPost._stationed_tp_id = None
+                            yield False
+                            return
+                        self._set_id(actual_id)
+                        self.logger.info(f"Detected TP {actual_id} from sidebar tab")
                     TradingPost._stationed_tp_id = self.id
                     yield True
                     return
@@ -1048,8 +1064,8 @@ class TradingPost:
 
                     if STAY_INSIDE_TP:
                         if not tp._is_inside_this_tp():
-                            cls._stationed_tp_id = None
-                            reach_base_left_side()
+                            # ensure_inside() tries a direct sidebar TP switch first
+                            # and falls back to the base navigation route internally.
                             if not tp.ensure_inside():
                                 logger.warning(f"TP {tp.id} UNCURSE pre-entry failed")
                     else:
@@ -1110,8 +1126,22 @@ def handle_trading_posts():
     if not reach_base_left_side():
         raise RuntimeError("Failed to reach trading post overview on base left side")
     tps = find_trading_posts()
-    for i, match in enumerate(tps):
-        TradingPost(match["x"], match["y"], i + 1)
-        TradingPost._stationed_tp_id = None
-        reach_base()
+    if not tps:
+        raise RuntimeError("No trading posts found on base left side")
+    # Base card order does not necessarily match sidebar tab numbering (01/02).
+    # For an unknown card, enter it from base and detect its sidebar tab number.
+    # Once only one tab number remains unassigned, the remaining card can be
+    # initialized via the direct sidebar switch.
+    remaining_ids = set(range(1, len(tps) + 1))
+    for match in tps:
+        if len(remaining_ids) == 1:
+            tp_id = next(iter(remaining_ids))
+        else:
+            tp_id = None
+        tp = TradingPost(match["x"], match["y"], tp_id)
+        if tp.id is None:
+            raise RuntimeError(
+                f"Failed to identify sidebar tab for trading post at ({match['x']}, {match['y']})"
+            )
+        remaining_ids.discard(tp.id)
     TradingPost.initiate_cursing_protocol()

@@ -195,6 +195,23 @@ def _read_timer_with_digit_templates(crop: np.ndarray) -> Optional[int]:
     return _parse_hhmmss("".join(digits))
 
 
+def read_timer_digits_from_region(
+    x1: int, y1: int, x2: int, y2: int,
+    screenshot: Optional[np.ndarray] = None,
+) -> Optional[int]:
+    """Fast digit-template-only timer read; never falls back to EasyOCR."""
+    screen = screenshot if screenshot is not None else get_cached_screenshot()
+    if screen is None:
+        return None
+    crop = screen[y1:y2, x1:x2]
+    if crop.size == 0:
+        return None
+    try:
+        return _read_timer_with_digit_templates(crop)
+    except Exception:
+        return None
+
+
 def read_timer_from_region(
     x1: int, y1: int, x2: int, y2: int,
     screenshot: Optional[np.ndarray] = None,

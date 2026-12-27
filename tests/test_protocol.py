@@ -213,6 +213,27 @@ class TestCursingProtocol(unittest.TestCase):
         self.assertIn(("retry", 1, True, 20), calls)
         self.assertIn(("uncurse", 1), calls)
 
+    def test_uncurse_pre_entry_uses_ensure_inside_without_forced_base_trip(self):
+        calls = []
+
+        class OutsideTP(FakeTP):
+            def _is_inside_this_tp(self):
+                return False
+
+            def ensure_inside(self):
+                self.calls.append(("ensure_inside", self.id))
+                return True
+
+        tp1 = OutsideTP(1, calls, stop_on_uncurse=True)
+        with mock.patch.object(h, "reach_base_left_side", return_value=True) as base:
+            ft, calls, validate_calls = self._run(
+                0.0,
+                [(1000.0, 1, tp1, False)],
+            )
+        base.assert_not_called()
+        self.assertIn(("ensure_inside", 1), calls)
+        self.assertIn(("uncurse", 1), calls)
+
 
 if __name__ == "__main__":
     unittest.main()

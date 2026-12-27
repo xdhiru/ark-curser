@@ -2,13 +2,13 @@
 Navigation utilities with adaptive wait optimization.
 """
 
-from utils.adb import adb_tap, adb_back_key, swipe_right, get_cached_screenshot
+from utils.adb import adb_tap, adb_back_key, swipe_right, get_cached_screenshot, clear_screenshot_cache
 from utils.vision import (
     find_template_in_image,
     find_best_match,
     template_present,
 )
-from utils.ocr import find_text_coordinates
+from utils.ocr import find_text_coordinates, read_timer_digits_from_region
 from utils.click_helper import click_template, click_region, static_wait, adaptive_wait, wait_until
 from utils.adaptive_waits import wait_optimizer
 from utils.config_loader import get_config_value
@@ -39,6 +39,18 @@ TP_SIDEBAR_ACTIVE_MIN_CYAN_FRACTION = float(
     SCREEN_COORDS.get('tp_sidebar_active_min_cyan_fraction', 0.25)
 )
 TP_DIRECT_SWITCH_TIMEOUT = float(get_config_value('tp_direct_switch_timeout', 3.0))
+# Header room ID text ("Trading PostB101" / "Trading PostB201" / ...) on the TP detail page.
+# A direct tab switch is only considered complete once this region changes from the old TP's ID.
+TP_HEADER_ID_REGION = tuple(
+    int(v) for v in SCREEN_COORDS.get('tp_header_identifier_region', [645, 40, 865, 85])
+)
+TP_HEADER_ID_MIN_CHANGED_PIXELS = 100
+TP_DIRECT_SWITCH_SETTLE = float(
+    get_config_value('tp_direct_switch_settle_seconds', 0.35)
+)
+TP_TIMER_SCAN_REGION = tuple(
+    int(v) for v in SCREEN_COORDS.get('order_timer_scan_region', [450, 450, 1000, 600])
+)
 
 
 def tap_coord(key: str) -> bool:
@@ -87,10 +99,9 @@ def is_workers_section_open(screenshot=None) -> bool:
     return find_best_match(shot, "tp-workers-deselect-all-button", region=WORKERS_DESELECT_REGION) is not None
 
 
-def is_tp_sidebar_tab_selected(screenshot, tab_id: int) -> bool:
-    """Check whether left-sidebar TP tab ``tab_id`` (1-based) is highlighted."""
+def _tp_sidebar_tab_cyan_fraction(screenshot, tab_id: int) -> float:
     if screenshot is None or tab_id < 1 or tab_id > len(TP_SIDEBAR_TAB_POSITIONS):
-        return False
+        return 0.0
     try:
         _, center_y = TP_SIDEBAR_TAB_POSITIONS[tab_id - 1]
         x1, x2 = TP_SIDEBAR_ACTIVE_X_RANGE
@@ -99,15 +110,54 @@ def is_tp_sidebar_tab_selected(screenshot, tab_id: int) -> bool:
         left = max(0, int(x1))
         right = min(int(screenshot.shape[1]), int(x2))
         if bottom <= top or right <= left:
-            return False
+            return 0.0
         roi = screenshot[top:bottom, left:right]
         if roi.ndim != 3 or roi.shape[2] < 3:
-            return False
+            return 0.0
         b = roi[:, :, 0].astype(np.int16)
         g = roi[:, :, 1].astype(np.int16)
         r = roi[:, :, 2].astype(np.int16)
         cyan = (b > 170) & (g > 90) & (r < 80) & ((b - r) > 120)
-        return float(cyan.mean()) >= TP_SIDEBAR_ACTIVE_MIN_CYAN_FRACTION
+        return float(cyan.mean())
+    except Exception:
+        return 0.0
+
+
+def is_tp_sidebar_tab_selected(screenshot, tab_id: int) -> bool:
+    """Check whether left-sidebar TP tab ``tab_id`` (1-based) is highlighted."""
+    return _tp_sidebar_tab_cyan_fraction(screenshot, tab_id) >= TP_SIDEBAR_ACTIVE_MIN_CYAN_FRACTION
+
+
+def get_active_tp_sidebar_tab(screenshot=None) -> Optional[int]:
+    """Return the currently highlighted left-sidebar TP tab number (1-based)."""
+    shot = screenshot if screenshot is not None else get_cached_screenshot(force_fresh=True)
+    if shot is None:
+        return None
+    best_id = None
+    best_fraction = 0.0
+    for tab_id in range(1, len(TP_SIDEBAR_TAB_POSITIONS) + 1):
+        fraction = _tp_sidebar_tab_cyan_fraction(shot, tab_id)
+        if fraction >= TP_SIDEBAR_ACTIVE_MIN_CYAN_FRACTION and fraction > best_fraction:
+            best_id = tab_id
+            best_fraction = fraction
+    return best_id
+
+
+def _tp_header_identifier_changed(screenshot, reference) -> bool:
+    """Return True when the TP header room-ID region differs from ``reference``."""
+    if screenshot is None or reference is None:
+        return False
+    try:
+        x1, y1, x2, y2 = TP_HEADER_ID_REGION
+        current_roi = screenshot[y1:y2, x1:x2]
+        reference_roi = reference[y1:y2, x1:x2]
+        if current_roi.size == 0 or current_roi.shape != reference_roi.shape:
+            return False
+        diff = np.abs(
+            current_roi.astype(np.int16) - reference_roi.astype(np.int16)
+        )
+        changed = int((diff.max(axis=2) > 20).sum())
+        return changed >= TP_HEADER_ID_MIN_CHANGED_PIXELS
     except Exception:
         return False
 
@@ -132,8 +182,12 @@ def switch_tp_from_detail(tab_id: int, timeout: Optional[float] = None) -> bool:
         return True
 
     x, y = TP_SIDEBAR_TAB_POSITIONS[tab_id - 1]
+    reference_screenshot = screenshot
     if not adb_tap(x, y):
         return False
+
+    switch_timeout = TP_DIRECT_SWITCH_TIMEOUT if timeout is None else timeout
+    start = time.monotonic()
 
     def target_tab_active() -> bool:
         shot = get_cached_screenshot()
@@ -141,13 +195,42 @@ def switch_tp_from_detail(tab_id: int, timeout: Optional[float] = None) -> bool:
             shot is not None
             and template_present(shot, "check-if-inside-tp")
             and is_tp_sidebar_tab_selected(shot, tab_id)
+            and _tp_header_identifier_changed(shot, reference_screenshot)
         )
 
-    return adaptive_wait(
-        "tp_direct_switch",
-        target_tab_active,
-        timeout=TP_DIRECT_SWITCH_TIMEOUT if timeout is None else timeout,
-    )
+    if not adaptive_wait("tp_direct_switch", target_tab_active, timeout=switch_timeout):
+        return False
+
+    # The header/tab highlight can update a frame or two before the TP detail
+    # content finishes switching. Wait past that transition, then require a
+    # fresh, readable timer so we never cache/return the old TP's timer.
+    remaining = switch_timeout - (time.monotonic() - start)
+    settle = max(0.0, min(TP_DIRECT_SWITCH_SETTLE, remaining))
+    if settle > 0:
+        time.sleep(settle)
+    # Drop the cache built while polling the tab/header transition. It can still
+    # contain the old TP's timer (and be within cache TTL after the settle).
+    clear_screenshot_cache()
+
+    def target_timer_ready() -> bool:
+        shot = get_cached_screenshot()
+        if shot is None:
+            return False
+        if not (
+            template_present(shot, "check-if-inside-tp")
+            and is_tp_sidebar_tab_selected(shot, tab_id)
+            and _tp_header_identifier_changed(shot, reference_screenshot)
+        ):
+            return False
+        return read_timer_digits_from_region(
+            *TP_TIMER_SCAN_REGION, screenshot=shot
+        ) is not None
+
+    remaining = max(0.2, switch_timeout - (time.monotonic() - start))
+    if not adaptive_wait("tp_direct_switch_timer", target_timer_ready, timeout=remaining):
+        return False
+
+    return True
 
 
 def is_base_overview_open() -> bool:
