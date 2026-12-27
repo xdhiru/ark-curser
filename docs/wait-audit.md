@@ -7,7 +7,7 @@ state changes (or learn useless timings for them).
 
 Use `adaptive_wait(name, validator, timeout, retry_action=..., retry_interval=...)`
 or `wait_until(validator, timeout)` when the end state can be observed on screen.
-They poll immediately, clear the screenshot cache each poll, and stop as soon as
+They poll immediately, poll the current cached screenshot (refreshed within the short screenshot cache TTL), and stop as soon as
 the validator passes. The `name` is only for logging/warnings; it is NOT stored
 in `WaitOptimizer.default_waits` and does not record learned timings.
 

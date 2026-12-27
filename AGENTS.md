@@ -92,6 +92,8 @@ Do not break these without explicit user direction and testing:
 - `reach_home_screen()` intentionally waits out slow transitions/login network latency; fast transitions can otherwise misclassify screens.
 - Timer reading is template-based over a tight crop; keep it that way and do not add heavy OCR/ML dependencies to the hot path.
 - Worker panel top-left back button does not close it; use Android BACK (`adb_back_key`) when appropriate.
+- Direct TP switching (`switch_tp_from_detail`) uses sidebar tabs and waits for the target header ID + a fresh template-readable timer before returning; it falls back to base navigation if unconfirmed. Base-card to sidebar-tab ID mapping is resolved on startup.
+- After worker confirmation, `_confirm_workers()` waits for both panel closure and the TP interior template to avoid transition-frame misclassification.
 - `find_best_match()` / ROI hints assume templates are loaded from `Templates/` or `config/user_templates/`; missing templates are logged/tracked as missing.
 
 ## Pre-push checklist

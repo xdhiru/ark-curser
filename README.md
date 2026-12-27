@@ -105,6 +105,7 @@ It uses `adb_path`, `device_ip`, and `screenshot_path` from `config/settings.yam
    - Worker names/categories are matched with `Templates/char-name-*.png` and `Templates/operator-categories-*-icon.png`.
    - To add an operator: place the name template PNG in `Templates/`, add its category icon if missing, register the `(category, template_name)` tuple in `WorkerConfig.WORKERS` in `tasks/handle_trading_posts.py`, and run the offline tests (they verify every template mapping).
    - Closing the full worker panel uses Android BACK because the panel's top-left back button does not respond.
+   - On a trading-post detail page, the bot can switch directly between posts via the sidebar tabs (`01`/`02`/`03`) instead of returning to the base map. If direct switching cannot be confirmed, it falls back to the existing base-navigation route. At startup, base cards are mapped to their physical sidebar tab IDs so each post is tracked correctly.
 
 4. **Timer reading and recognition**
    - Order timers are read by matching `Templates/timer-digit-0..9.png`; operator names use `char-name-*` templates. No OCR/ML runtime is used.
