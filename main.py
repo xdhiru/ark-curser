@@ -6,6 +6,7 @@ import sys
 import atexit
 from utils.logger import logger
 from utils.adb import adb_connect, adb_is_device_ready
+from utils.ocr import get_ocr_reader
 from utils.adaptive_waits import wait_optimizer
 from tasks.handle_trading_posts import handle_trading_posts
 from utils.config_loader import get_config_value
@@ -54,6 +55,15 @@ class ArkCurserBot:
     
     def run(self) -> int:
         try:
+            self.logger.info("Initializing EasyOCR at startup...")
+            try:
+                get_ocr_reader()
+            except Exception as e:
+                self.logger.error(
+                    f"EasyOCR startup initialization failed; will retry on first use: {e}",
+                    exc_info=True,
+                )
+
             if not self.verify_device_connection():
                 return 1
             

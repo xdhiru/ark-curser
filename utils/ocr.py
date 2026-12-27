@@ -1,5 +1,5 @@
 """
-OCR utilities using EasyOCR (lazy loaded so startup/template-only paths stay fast).
+OCR utilities using EasyOCR (initialized eagerly at app startup in main.py).
 """
 
 import re
@@ -13,7 +13,7 @@ from utils.config_loader import get_config_value
 from utils.adb import get_cached_screenshot
 from utils.logger import logger
 
-# Init Reader lazily
+# Reader is initialized at startup (main.py); kept as a fallback if that fails
 USE_GPU = get_config_value("use_gpu", False)
 _reader = None
 
@@ -77,7 +77,7 @@ def _tight_text_crop(image: np.ndarray, padding: int = 4) -> np.ndarray:
 
 
 def get_ocr_reader():
-    """Return the EasyOCR reader, creating it on first use."""
+    """Return the EasyOCR reader, creating it if startup initialization failed."""
     global _reader
     if _reader is None:
         start = time.monotonic()
