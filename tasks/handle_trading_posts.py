@@ -48,8 +48,6 @@ CURSE_PRELAY = float(get_config_value('curse_prelay', 10))
 UNCURSE_DELAY = float(get_config_value('uncurse_delay', 10))
 CURSE_CLUSTER_WINDOW = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)
 STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
-LOGIN_VALIDATION_INTERVAL = float(get_config_value('login_validation_interval', 1800))
-LOGIN_VALIDATION_MIN_LEAD = float(get_config_value('login_validation_min_lead', 45))
 WORKER_SEARCH_MAX_SWIPES = int(get_config_value('worker_search_max_swipes', 6))
 WORKER_GRID_REGION = tuple(SCREEN_COORDS.get('worker_grid_region', [590, 230, 1830, 1040]))
 
@@ -100,7 +98,7 @@ class TradingPost:
     _seq_counter = 0
     _stationed_tp_id = None
     _last_validation_time = 0.0
-    _last_validated_event_time = 0.0
+    _last_action_time = 0.0
 
     def __init__(self, x: int, y: int, tp_id: int):
         self.x = x
@@ -662,29 +660,11 @@ class TradingPost:
         return False
 
     @classmethod
-    def _is_in_validated_group(cls, event_time: float) -> bool:
-        """True when this event belongs to a close-timer TP cluster whose
-        first event was already preceded by a login validation."""
-        return (
-            cls._last_validated_event_time > 0
-            and abs(event_time - cls._last_validated_event_time) <= CURSE_CLUSTER_WINDOW
-        )
-
-    @classmethod
-    def _should_validate_idle(
-        cls, now: float, wake_time: float, is_curse: bool, event_time: float
-    ) -> bool:
-        # Idle validation belongs before curses (when the session needs to be
-        # known-good for the critical swap), not between curse and uncurse.
-        if not is_curse:
-            return False
-        if cls._is_in_validated_group(event_time):
-            return False
-        if wake_time - now < LOGIN_VALIDATION_MIN_LEAD:
-            return False
-        if cls._last_validation_time <= 0:
-            return True
-        return (now - cls._last_validation_time) >= LOGIN_VALIDATION_INTERVAL
+    def _needs_wake_validation(cls, now: float) -> bool:
+        """Validate after waking only when there was a real idle gap since the
+        last action/validation; close-timer TP events share one validation."""
+        last_activity = max(cls._last_validation_time, cls._last_action_time)
+        return last_activity <= 0 or (now - last_activity) > CURSE_CLUSTER_WINDOW
 
     @classmethod
     def initiate_cursing_protocol(cls):
@@ -693,7 +673,7 @@ class TradingPost:
             f"Conflict Threshold={CURSE_CONFLICT_THRESHOLD}s, StayInsideTP={STAY_INSIDE_TP}"
         )
         cls._last_validation_time = 0.0
-        cls._last_validated_event_time = 0.0
+        cls._last_action_time = 0.0
 
         while True:
             current_event = None
@@ -709,31 +689,6 @@ class TradingPost:
 
                 if now < wake_time:
                     sleep_time = wake_time - now
-                    if cls._should_validate_idle(now, wake_time, is_curse, task_time):
-                        logger.info("Running idle login session validation...")
-                        try:
-                            validate_login_session()
-                        except Exception as e:
-                            logger.error(f"Idle login validation failed: {e}", exc_info=True)
-                        cls._last_validation_time = time.time()
-                        cls._last_validated_event_time = task_time
-                        # Validation navigates to home and closes the inbox
-                        cls._stationed_tp_id = None
-                        continue
-
-                    # Sleep in chunks until the next validation is due so a
-                    # long gap before a CURSE doesn't skip validation until
-                    # after the curse completes.
-                    if (
-                        is_curse
-                        and not cls._is_in_validated_group(task_time)
-                        and cls._last_validation_time > 0
-                    ):
-                        validation_due = cls._last_validation_time + LOGIN_VALIDATION_INTERVAL
-                        until_due = validation_due - now
-                        if 0 < until_due < sleep_time:
-                            sleep_time = max(1.0, until_due)
-
                     ist, rem = get_ist_time_and_remaining(task_time)
                     type_str = "CURSE" if is_curse else "UNCURSE"
                     logger.info(f"Next: TP {tp.id} {type_str} at {ist}. Sleeping {sleep_time:.1f}s")
@@ -743,6 +698,24 @@ class TradingPost:
                 current_event = heapq.heappop(cls._curse_uncurse_queue)
 
                 if is_curse:
+                    if cls._needs_wake_validation(now):
+                        logger.info("Running login session validation after wake before curse...")
+                        try:
+                            validated = validate_login_session()
+                        except Exception as e:
+                            logger.error(f"Login validation failed: {e}", exc_info=True)
+                            validated = False
+
+                        if not validated:
+                            logger.error("Login validation failed; scheduling curse retry")
+                            tp._schedule_retry(True, delay=15)
+                            current_event = None
+                            continue
+
+                        cls._last_validation_time = time.time()
+                        # Validation navigates to home and closes the inbox
+                        cls._stationed_tp_id = None
+
                     if is_login_expired():
                         logger.warning("Login expired prompt detected before curse; logging in...")
                         if perform_login():
@@ -794,6 +767,7 @@ class TradingPost:
                         logger.warning(f"TP {tp.id} UNCURSE failed; scheduling retry")
                         tp._schedule_retry(False, delay=15)
 
+                cls._last_action_time = time.time()
                 current_event = None
 
             except Exception as e:

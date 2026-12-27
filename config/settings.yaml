@@ -21,8 +21,6 @@ curse_conflict_threshold: 240
 curse_prelay: 40          # Swap curse workers in this many seconds before the order completes
 uncurse_delay: 10         # Swap regular workers back this many seconds after the order completes
 stay_inside_tp: true      # Keep the bot inside the trading post between curse and uncurse
-login_validation_interval: 1800  # Validate login session at most once per this many seconds
-login_validation_min_lead: 25    # Only do idle validation if at least this many seconds remain before the critical window
 worker_search_max_swipes: 6      # Max worker-list swipes when searching for an operator
 
 # Logs auto-deletion
