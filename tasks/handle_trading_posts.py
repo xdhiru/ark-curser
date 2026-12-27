@@ -207,10 +207,20 @@ class TradingPost:
 
     def _initialize(self):
         self.logger.debug("Initializing")
-        if self._update_execution_time():
-            self._schedule_curse()
-        else:
-            self.logger.error("Failed to read order timer during initialization")
+        max_attempts = 3
+        for attempt in range(max_attempts):
+            if self._update_execution_time():
+                self._schedule_curse()
+                return
+            if attempt + 1 < max_attempts:
+                self.logger.warning(
+                    f"Timer read failed during initialization (attempt {attempt + 1}/{max_attempts}); retrying"
+                )
+                static_wait("retry_delay")
+        self.logger.error(
+            "Failed to read order timer during initialization; scheduling retry"
+        )
+        self._schedule_retry(True, delay=15)
 
     # --- Navigation ---
     def _is_inside_this_tp(self) -> bool:
@@ -1033,6 +1043,14 @@ class TradingPost:
                             tp._schedule_retry(True, delay=30)
                             current_event = None
                             continue
+
+                    if getattr(tp, "execution_time", 1.0) <= 0:
+                        logger.warning(
+                            f"TP {tp.id} has no known order timer; retrying initialization"
+                        )
+                        tp._initialize()
+                        current_event = None
+                        continue
 
                     use_drones = cls._has_conflict(tp, task_time)
                     if use_drones:
