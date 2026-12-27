@@ -249,7 +249,10 @@ class TradingPost:
         max_attempts = 3
 
         for attempt in range(max_attempts):
-            adb_tap(self.x, self.y)
+            if not adb_tap(self.x, self.y):
+                self.logger.warning(f"Entry tap failed for TP {self.id}; retrying")
+                static_wait("retry_delay")
+                continue
 
             arrow = None
             deadline = time.monotonic() + 1.5
@@ -267,7 +270,10 @@ class TradingPost:
 
             if arrow:
                 logger.debug(f"Clicking 'tp-entry-arrow' at ({arrow['x']}, {arrow['y']})")
-                adb_tap(arrow["x"], arrow["y"])
+                if not adb_tap(arrow["x"], arrow["y"]):
+                    self.logger.warning(f"Entry arrow tap failed for TP {self.id}; retrying")
+                    static_wait("retry_delay")
+                    continue
                 TradingPost._stationed_tp_id = self.id
                 return True
 
@@ -418,8 +424,7 @@ class TradingPost:
         icons = SCREEN_COORDS.get('operator_category_icons', {})
         coord = icons.get(category.lower())
         if coord:
-            adb_tap(int(coord[0]), int(coord[1]))
-            return True
+            return adb_tap(int(coord[0]), int(coord[1]))
         template_name = f"operator-categories-{category.lower()}-icon"
         success, _ = click_template(
             template_name, timing_key="category_filter_switch", wait_after=False
@@ -450,7 +455,10 @@ class TradingPost:
                     f"Clicking '{tpl}' at ({match['x']}, {match['y']}) "
                     f"(attempt {attempt + 1})"
                 )
-                adb_tap(match["x"], match["y"])
+                if not adb_tap(match["x"], match["y"]):
+                    self.logger.warning(
+                        f"Tap failed for '{tpl}' at ({match['x']}, {match['y']})"
+                    )
                 if idx + 1 < len(items):
                     time.sleep(0.1)
 
@@ -559,7 +567,11 @@ class TradingPost:
                         f"Clicking OCR target '{target}' at "
                         f"({match['x']}, {match['y']}) (attempt {attempt + 1})"
                     )
-                    adb_tap(match["x"], match["y"])
+                    if not adb_tap(match["x"], match["y"]):
+                        self.logger.warning(
+                            f"OCR target tap failed for '{target}' at "
+                            f"({match['x']}, {match['y']})"
+                        )
 
                     def selected() -> bool:
                         frame = get_cached_screenshot()
@@ -886,9 +898,10 @@ class TradingPost:
                     self.logger.debug(
                         f"Clicking 'tp-order-ready-to-deliver' at ({match['x']}, {match['y']})"
                     )
-                    adb_tap(match["x"], match["y"])
-                    static_wait("order_collection_animation")
-                    return True
+                    if adb_tap(match["x"], match["y"]):
+                        static_wait("order_collection_animation")
+                        return True
+                    self.logger.warning("Failed to tap ready order; retrying")
 
             if attempt + 1 < max_attempts:
                 time.sleep(0.2)

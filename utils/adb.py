@@ -25,8 +25,15 @@ _COMMAND_TIMEOUT = float(get_config_value("adb_command_timeout", 20))
 _SCREENCAP_METHOD = str(get_config_value("screencap_method", "auto")).lower()
 
 
-def adb_run(cmd: List[str], capture_output: bool = True) -> Union[str, bytes]:
-    """Run an ADB command."""
+def adb_run_checked(
+    cmd: List[str], capture_output: bool = True
+) -> Tuple[bool, Union[str, bytes]]:
+    """Run an ADB command and return (success, output).
+
+    Input helpers must check the boolean: a timed-out/failed tap or swipe did
+    not reach the device, and reporting it as success defeats template-click
+    fallbacks and closed-loop retries.
+    """
     try:
         if capture_output:
             result = subprocess.run(
@@ -36,25 +43,27 @@ def adb_run(cmd: List[str], capture_output: bool = True) -> Union[str, bytes]:
                 check=True,
                 timeout=_COMMAND_TIMEOUT,
             )
-            return result.stdout
-        else:
-            subprocess.run(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-                timeout=_COMMAND_TIMEOUT,
-            )
-            return ""
+            return True, result.stdout
+        subprocess.run(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=_COMMAND_TIMEOUT,
+        )
+        return True, ""
     except subprocess.TimeoutExpired:
         logger.error(f"ADB command timed out: {' '.join(cmd)}")
-        return b"" if capture_output else ""
     except subprocess.CalledProcessError as e:
         logger.error(f"ADB failed: {' '.join(cmd)} | Error: {e.stderr}")
-        return b"" if capture_output else ""
     except Exception as e:
         logger.error(f"ADB error: {' '.join(cmd)} | Error: {e}")
-        return b"" if capture_output else ""
+    return False, b"" if capture_output else ""
+
+
+def adb_run(cmd: List[str], capture_output: bool = True) -> Union[str, bytes]:
+    """Run an ADB command, returning output (empty on failure)."""
+    return adb_run_checked(cmd, capture_output)[1]
 
 
 def _decode_png(data: bytes) -> Optional[np.ndarray]:
@@ -193,12 +202,27 @@ def clear_screenshot_cache():
 
 def adb_connect(device_ip: Optional[str] = None) -> str:
     target = device_ip or DEVICE_IP
-    return adb_run([ADB_PATH, "connect", target], capture_output=False)
+    ok, output = adb_run_checked([ADB_PATH, "connect", target])
+    if not ok:
+        return ""
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace").strip()
+    return str(output).strip()
 
 
 def adb_is_device_ready() -> bool:
-    output = adb_run([ADB_PATH, "devices"])
-    return b"device\n" in output or b"device\r\n" in output
+    ok, output = adb_run_checked([ADB_PATH, "devices"])
+    if not ok:
+        return False
+    if isinstance(output, bytes):
+        text = output.decode("utf-8", errors="replace")
+    else:
+        text = str(output)
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == DEVICE_IP and parts[1] == "device":
+            return True
+    return False
 
 
 def adb_tap(x, y: Optional[int] = None) -> bool:
@@ -217,13 +241,16 @@ def adb_tap(x, y: Optional[int] = None) -> bool:
 
     x, y = int(x), int(y)
     logger.debug(f"Tap: ({x}, {y})")
-    adb_run([ADB_PATH, "-s", DEVICE_IP, "shell", "input", "tap", str(x), str(y)], capture_output=False)
+    ok, _ = adb_run_checked(
+        [ADB_PATH, "-s", DEVICE_IP, "shell", "input", "tap", str(x), str(y)],
+        capture_output=False,
+    )
     clear_screenshot_cache()
-    return True
+    return ok
 
 
-def adb_swipe(x1, y1, x2, y2, duration=300):
-    adb_run(
+def adb_swipe(x1, y1, x2, y2, duration=300) -> bool:
+    ok, _ = adb_run_checked(
         [
             ADB_PATH, "-s", DEVICE_IP, "shell", "input", "swipe",
             str(x1), str(y1), str(x2), str(y2), str(duration),
@@ -231,16 +258,18 @@ def adb_swipe(x1, y1, x2, y2, duration=300):
         capture_output=False,
     )
     clear_screenshot_cache()
+    return ok
 
 
-def adb_back_key():
+def adb_back_key() -> bool:
     """Send Android BACK key (closes panels/dialogs)."""
     logger.debug("Pressing BACK key")
-    adb_run(
+    ok, _ = adb_run_checked(
         [ADB_PATH, "-s", DEVICE_IP, "shell", "input", "keyevent", "4"],
         capture_output=False,
     )
     clear_screenshot_cache()
+    return ok
 
 
 # --- Optimized Swipes ---

@@ -345,7 +345,9 @@ def reach_base_left_side() -> bool:
         zoomed_out = find_best_match(screenshot, "trading-post-zoomed-out-base")
         if zoomed_out:
             logger.debug("Base appears zoomed out, repositioning")
-            adb_tap(zoomed_out["x"], zoomed_out["y"])
+            if not adb_tap(zoomed_out["x"], zoomed_out["y"]):
+                logger.error("Failed to tap zoomed-out base; aborting reposition")
+                return False
             static_wait("post_click_wait")
             if not reach_base():
                 return False
