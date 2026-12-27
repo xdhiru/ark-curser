@@ -15,6 +15,8 @@ from utils.adaptive_waits import wait_optimizer
 # Configuration
 ADB_PATH = get_config_value("adb_path", "adb")
 DEVICE_IP = get_config_value("device_ip", "127.0.0.1:5555")
+TARGET_WIDTH = 1920
+TARGET_HEIGHT = 1080
 
 # Cache State
 _current_screenshot = None
@@ -82,10 +84,19 @@ def _decode_raw_screencap(data: bytes) -> Optional[np.ndarray]:
     if width <= 0 or height <= 0 or width > 10000 or height > 10000:
         return None
     pixel_bytes = width * height * 4
-    if len(data) < pixel_bytes:
-        return None
-    # Header is 12 bytes on older Android and 16 bytes with colorspace on newer ones.
     header_size = len(data) - pixel_bytes
+    if header_size not in (12, 16):
+        logger.error(
+            f"Unexpected raw screencap size/header: {len(data)} bytes for "
+            f"{width}x{height} (header={header_size})"
+        )
+        return None
+    if width != TARGET_WIDTH or height != TARGET_HEIGHT:
+        logger.error(
+            f"Unexpected emulator resolution {width}x{height}; expected "
+            f"{TARGET_WIDTH}x{TARGET_HEIGHT}. Coordinates/templates are tied to 1920x1080."
+        )
+        return None
     rgba = np.frombuffer(data, dtype=np.uint8, count=pixel_bytes, offset=header_size).reshape(
         (height, width, 4)
     )
