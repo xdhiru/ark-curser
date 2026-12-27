@@ -904,7 +904,7 @@ class TradingPost:
             if other_tp.id == tp.id or not is_curse:
                 continue
             other_completion = event_time + CURSE_PRELAY
-            if 0 < abs(other_completion - reference_completion) <= horizon:
+            if abs(other_completion - reference_completion) <= horizon:
                 return True
 
         # Already-cursed TPs have popped their CURSE event, so track their
