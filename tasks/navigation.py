@@ -80,12 +80,12 @@ def is_base() -> bool:
     return template_present(screenshot, "base-overview-icon")
 
 
-def is_inside_tp() -> bool:
+def is_inside_tp(screenshot=None) -> bool:
     """Check if currently at trading post view."""
-    screenshot = get_cached_screenshot()
-    if screenshot is None:
+    shot = screenshot if screenshot is not None else get_cached_screenshot()
+    if shot is None:
         return False
-    return template_present(screenshot, "check-if-inside-tp")
+    return template_present(shot, "check-if-inside-tp")
 
 
 def is_workers_section_open(screenshot=None) -> bool:

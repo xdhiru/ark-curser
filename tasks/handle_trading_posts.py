@@ -723,9 +723,11 @@ class TradingPost:
             screenshot = get_cached_screenshot()
             if screenshot is None:
                 return False
-            # Panel closing is the real confirmation signal; accepting it even
-            # while the TP title is briefly hidden during a slow transition.
-            return not is_workers_section_open(screenshot)
+            # Wait until the worker panel is gone AND the TP detail page is
+            # visible again. Accepting the first panel-closed transition frame
+            # can misclassify the screen as "not in TP" and send the bot back
+            # through base navigation just to re-read the timer.
+            return (not is_workers_section_open(screenshot)) and is_inside_tp(screenshot)
 
         def retap_if_still_open() -> bool:
             screenshot = get_cached_screenshot()

@@ -25,6 +25,7 @@ class TestConfirmWorkers(unittest.TestCase):
         with mock.patch.object(h, "tap_coord", return_value=True), \
                 mock.patch.object(h, "get_cached_screenshot", return_value=object()), \
                 mock.patch.object(h, "is_workers_section_open", return_value=False), \
+                mock.patch.object(h, "is_inside_tp", return_value=True), \
                 mock.patch.object(h, "adaptive_wait", side_effect=fake_adaptive_wait):
             result = self.tp._confirm_workers()
 
@@ -56,8 +57,10 @@ class TestConfirmWorkers(unittest.TestCase):
         with mock.patch.object(h, "tap_coord", return_value=True) as tap, \
                 mock.patch.object(h, "get_cached_screenshot", return_value=object()), \
                 mock.patch.object(h, "is_workers_section_open", return_value=False), \
+                mock.patch.object(h, "is_inside_tp", return_value=True), \
                 mock.patch.object(h, "adaptive_wait", side_effect=fake_adaptive_wait):
             self.tp._confirm_workers()
+            self.assertTrue(captured["validator"]())
             self.assertFalse(captured["retry_action"]())
             self.assertEqual(tap.call_count, 1)
 
@@ -69,6 +72,22 @@ class TestConfirmWorkers(unittest.TestCase):
             self.assertFalse(captured["validator"]())
             self.assertFalse(captured["retry_action"]())
             self.assertEqual(tap.call_count, 1)
+
+    def test_panel_closed_transition_frame_not_accepted_until_tp_interior_visible(self):
+        captured = {}
+
+        def fake_adaptive_wait(name, validator, **kwargs):
+            captured["validator"] = validator
+            return True
+
+        with mock.patch.object(h, "tap_coord", return_value=True), \
+                mock.patch.object(h, "get_cached_screenshot", return_value=object()), \
+                mock.patch.object(h, "is_workers_section_open", return_value=False), \
+                mock.patch.object(h, "is_inside_tp", side_effect=[False, True]), \
+                mock.patch.object(h, "adaptive_wait", side_effect=fake_adaptive_wait):
+            self.tp._confirm_workers()
+            self.assertFalse(captured["validator"]())
+            self.assertTrue(captured["validator"]())
 
     def test_missing_screenshot_is_not_confirmed(self):
         with mock.patch.object(h, "tap_coord", return_value=True), \
