@@ -24,6 +24,8 @@ curse_prelay: 40          # Swap curse workers in this many seconds before the o
 uncurse_delay: 10         # Swap regular workers back this many seconds after the order completes
 stay_inside_tp: true      # Keep the bot inside the trading post between curse and uncurse
 worker_search_max_swipes: 6      # Max worker-list swipes when searching for an operator
+worker_confirmation_timeout: 20  # Max seconds to wait for the worker panel to close after confirm
+worker_confirmation_retap_interval: 2.0  # Re-tap confirm if the panel is still open after this long
 
 # Logs auto-deletion
 logging:

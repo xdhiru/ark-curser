@@ -39,14 +39,25 @@ def adaptive_wait(
     timeout: float = 20.0,
     poll_frequency: float = 0.05,
     initial_wait: float = 0.0,
+    retry_action: Optional[Callable[[], bool]] = None,
+    retry_interval: float = 0.0,
 ) -> bool:
-    """Waits dynamically using a validator function (Closed-loop polling)."""
+    """Waits dynamically using a validator function (Closed-loop polling).
+
+    If retry_action/retry_interval are supplied, retry_action is called while
+    still waiting (e.g. to repeat a tap that the UI ignored under lag).
+    """
     start = time.monotonic()
     if initial_wait > 0:
         time.sleep(initial_wait)
 
     elapsed = time.monotonic() - start
     retries = 0
+    next_retry = (
+        start + retry_interval
+        if retry_action is not None and retry_interval > 0
+        else None
+    )
 
     while True:
         # Clear cache so the validator captures the current frame (not a stale one)
@@ -58,6 +69,13 @@ def adaptive_wait(
         elapsed = time.monotonic() - start
         if elapsed >= timeout:
             break
+
+        if next_retry is not None and time.monotonic() >= next_retry:
+            try:
+                retry_action()
+            except Exception as e:
+                logger.warning(f"Retry action for '{wait_type}' failed: {e}")
+            next_retry = time.monotonic() + retry_interval
 
         time.sleep(poll_frequency)
         retries += 1

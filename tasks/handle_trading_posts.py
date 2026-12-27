@@ -49,6 +49,8 @@ UNCURSE_DELAY = float(get_config_value('uncurse_delay', 10))
 CURSE_CLUSTER_WINDOW = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)
 STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
 WORKER_SEARCH_MAX_SWIPES = int(get_config_value('worker_search_max_swipes', 6))
+WORKER_CONFIRM_TIMEOUT = float(get_config_value('worker_confirmation_timeout', 20))
+WORKER_CONFIRM_RETAP_INTERVAL = float(get_config_value('worker_confirmation_retap_interval', 2.0))
 WORKER_GRID_REGION = tuple(SCREEN_COORDS.get('worker_grid_region', [590, 230, 1830, 1040]))
 
 
@@ -463,19 +465,41 @@ class TradingPost:
         return 0
 
     # --- Actions ---
+    def _tap_confirm(self) -> bool:
+        if tap_coord("tp_workers_confirm"):
+            return True
+        success, _ = click_template(
+            "tp-workers-confirm-button", wait_after=False, max_retries=1
+        )
+        return success
+
     def _confirm_workers(self) -> bool:
-        success = tap_coord("tp_workers_confirm")
-        if not success:
-            success, _ = click_template(
-                "tp-workers-confirm-button", wait_after=False, max_retries=1
-            )
-        if not success:
+        if not self._tap_confirm():
             return False
+
+        def panel_closed() -> bool:
+            screenshot = get_cached_screenshot()
+            if screenshot is None:
+                return False
+            # Panel closing is the real confirmation signal; accepting it even
+            # while the TP title is briefly hidden during a slow transition.
+            return not is_workers_section_open(screenshot)
+
+        def retap_if_still_open() -> bool:
+            screenshot = get_cached_screenshot()
+            if screenshot is None or not is_workers_section_open(screenshot):
+                return False
+            self.logger.warning(
+                "Worker confirm tap not registered yet (panel still open); re-tapping confirm"
+            )
+            return self._tap_confirm()
 
         return adaptive_wait(
             "worker_confirmation_dialog",
-            lambda: is_inside_tp() and not is_workers_section_open(),
-            timeout=10,
+            panel_closed,
+            timeout=WORKER_CONFIRM_TIMEOUT,
+            retry_action=retap_if_still_open,
+            retry_interval=WORKER_CONFIRM_RETAP_INTERVAL,
         )
 
     def curse(self, use_drones: bool = False) -> Tuple[bool, int]:

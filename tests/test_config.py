@@ -29,6 +29,8 @@ class TestSettings(unittest.TestCase):
             "curse_prelay",
             "uncurse_delay",
             "stay_inside_tp",
+            "worker_confirmation_timeout",
+            "worker_confirmation_retap_interval",
         ):
             with self.subTest(key=key):
                 self.assertIn(key, self.settings)
