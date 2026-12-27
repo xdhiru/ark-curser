@@ -68,11 +68,24 @@ def adb_run(cmd: List[str], capture_output: bool = True) -> Union[str, bytes]:
     return adb_run_checked(cmd, capture_output)[1]
 
 
+def _validate_frame_resolution(image: np.ndarray) -> bool:
+    height, width = image.shape[:2]
+    if width != TARGET_WIDTH or height != TARGET_HEIGHT:
+        logger.error(
+            f"Unexpected emulator resolution {width}x{height}; expected "
+            f"{TARGET_WIDTH}x{TARGET_HEIGHT}. Coordinates/templates are tied to 1920x1080."
+        )
+        return False
+    return True
+
+
 def _decode_png(data: bytes) -> Optional[np.ndarray]:
     if not data:
         return None
     image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
-    return image if image is not None and image.size else None
+    if image is None or not image.size:
+        return None
+    return image if _validate_frame_resolution(image) else None
 
 
 def _decode_raw_screencap(data: bytes) -> Optional[np.ndarray]:

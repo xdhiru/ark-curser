@@ -76,6 +76,24 @@ class TestRawScreencapValidation(unittest.TestCase):
             self.assertIsNotNone(frame)
             self.assertEqual(frame.shape, (1080, 1920, 3))
 
+    def test_png_rejects_non_target_resolution(self):
+        import cv2
+
+        bad = np.zeros((720, 1280, 3), dtype=np.uint8)
+        ok, encoded = cv2.imencode(".png", bad)
+        self.assertTrue(ok)
+        self.assertIsNone(adb._decode_png(encoded.tobytes()))
+
+    def test_png_decodes_target_resolution(self):
+        import cv2
+
+        good = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        ok, encoded = cv2.imencode(".png", good)
+        self.assertTrue(ok)
+        frame = adb._decode_png(encoded.tobytes())
+        self.assertIsNotNone(frame)
+        self.assertEqual(frame.shape, (1080, 1920, 3))
+
 
 class TestAutoCaptureFrameTime(unittest.TestCase):
     def test_uses_chosen_frames_timestamp_not_total_benchmark(self):
