@@ -929,6 +929,7 @@ class TradingPost:
                     continue
 
                 current_event = heapq.heappop(cls._curse_uncurse_queue)
+                action_success = False
 
                 if is_curse:
                     if cls._needs_wake_validation(now):
@@ -965,6 +966,7 @@ class TradingPost:
                         logger.info(f"Conflict detected for TP {tp.id}, using drones.")
 
                     success, _ = tp.curse(use_drones)
+                    action_success = bool(success)
                     if not success:
                         logger.warning(f"TP {tp.id} CURSE failed; scheduling retry")
                         tp._schedule_retry(True, delay=15)
@@ -996,11 +998,13 @@ class TradingPost:
                         time.sleep(wait)
 
                     success, _ = tp.uncurse()
+                    action_success = bool(success)
                     if not success:
                         logger.warning(f"TP {tp.id} UNCURSE failed; scheduling retry")
                         tp._schedule_retry(False, delay=15)
 
-                cls._last_action_time = time.time()
+                if action_success:
+                    cls._last_action_time = time.time()
                 current_event = None
 
             except Exception as e:
@@ -1010,6 +1014,7 @@ class TradingPost:
                         _, _, failed_tp, failed_is_curse = current_event
                         already_queued = any(
                             event[2].id == failed_tp.id
+                            and event[3] == failed_is_curse
                             for event in cls._curse_uncurse_queue
                         )
                         if not already_queued:
@@ -1025,7 +1030,12 @@ class TradingPost:
                         static_wait("post_click_wait")
                     if validate_login_session():
                         logger.info("Session recovered. Resuming protocol immediately.")
-                    cls._last_validation_time = time.time()
+                        cls._last_validation_time = time.time()
+                    else:
+                        logger.error(
+                            "Session recovery validation failed; "
+                            "keeping validation stale for next curse"
+                        )
                 except Exception as recovery_error:
                     logger.error(f"Recovery failed: {recovery_error}")
                 time.sleep(5)

@@ -31,24 +31,39 @@ class FakeTime:
 
 
 class FakeTP:
-    def __init__(self, tp_id, calls, stop_on_curse=False, stop_on_uncurse=False, stop_on_retry=False):
+    def __init__(
+        self,
+        tp_id,
+        calls,
+        stop_on_curse=False,
+        stop_on_uncurse=False,
+        stop_on_retry=False,
+        curse_result=(True, 0),
+        uncurse_result=(True, 0),
+        raise_on_curse=False,
+    ):
         self.id = tp_id
         self.calls = calls
         self.stop_on_curse = stop_on_curse
         self.stop_on_uncurse = stop_on_uncurse
         self.stop_on_retry = stop_on_retry
+        self.curse_result = curse_result
+        self.uncurse_result = uncurse_result
+        self.raise_on_curse = raise_on_curse
 
     def curse(self, use_drones=False):
         self.calls.append(("curse", self.id, use_drones))
+        if self.raise_on_curse:
+            raise RuntimeError("simulated curse failure")
         if self.stop_on_curse:
             raise _StopTest()
-        return True, 0
+        return self.curse_result
 
     def uncurse(self):
         self.calls.append(("uncurse", self.id))
         if self.stop_on_uncurse:
             raise _StopTest()
-        return True, 0
+        return self.uncurse_result
 
     def _schedule_retry(self, is_curse, delay=15.0):
         self.calls.append(("retry", self.id, is_curse, delay))
@@ -160,6 +175,43 @@ class TestCursingProtocol(unittest.TestCase):
         self.assertEqual(validate_calls, [940.0])
         self.assertEqual(calls, [("retry", 1, True, 15)])
         self.assertEqual(self.TP._last_validation_time, 0.0)
+
+    def test_failed_curse_does_not_count_as_recent_action(self):
+        calls = []
+        tp1 = FakeTP(1, calls, curse_result=(False, 0), stop_on_retry=True)
+        ft, calls, validate_calls = self._run(
+            0.0,
+            [(1000.0, 1, tp1, True)],
+        )
+        self.assertEqual(calls, [("curse", 1, False), ("retry", 1, True, 15)])
+        self.assertEqual(self.TP._last_action_time, 0.0)
+
+    def test_failed_recovery_validation_not_stamped_as_valid(self):
+        calls = []
+        tp1 = FakeTP(1, calls, raise_on_curse=True)
+        ft = FakeTime(1000.0)
+        self.TP._curse_uncurse_queue = [(1000.0, 1, tp1, True)]
+        self.TP._last_validation_time = 100.0
+        self.TP._last_action_time = 100.0
+        with mock.patch.object(h, "time", ft), \
+                mock.patch.object(h, "validate_login_session", return_value=False) as validate, \
+                mock.patch.object(h, "is_workers_section_open", return_value=False):
+            with self.assertRaises(_GuardError):
+                self.TP.initiate_cursing_protocol()
+        validate.assert_called_once()
+        # Protocol start resets validation; failed recovery must leave it stale.
+        self.assertEqual(self.TP._last_validation_time, 0.0)
+
+    def test_failed_curse_rescheduled_even_if_uncurse_queued_for_same_tp(self):
+        calls = []
+        tp1 = FakeTP(1, calls, raise_on_curse=True, stop_on_uncurse=True)
+        ft, calls, validate_calls = self._run(
+            1000.0,
+            [(1000.0, 1, tp1, True), (1100.0, 2, tp1, False)],
+            validate_results=[True],
+        )
+        self.assertIn(("retry", 1, True, 20), calls)
+        self.assertIn(("uncurse", 1), calls)
 
 
 if __name__ == "__main__":
