@@ -1,0 +1,166 @@
+import os
+import unittest
+from unittest import mock
+
+os.environ.setdefault("ARK_CURSER_TEST_MODE", "1")
+
+import tasks.handle_trading_posts as h
+
+
+class _StopTest(BaseException):
+    pass
+
+
+class _GuardError(BaseException):
+    pass
+
+
+class FakeTime:
+    def __init__(self, now=0.0):
+        self.now = now
+        self.sleeps = []
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        if len(self.sleeps) > 50:
+            raise _GuardError("Protocol loop did not stop")
+        self.now += seconds
+
+
+class FakeTP:
+    def __init__(self, tp_id, calls, stop_on_curse=False, stop_on_uncurse=False, stop_on_retry=False):
+        self.id = tp_id
+        self.calls = calls
+        self.stop_on_curse = stop_on_curse
+        self.stop_on_uncurse = stop_on_uncurse
+        self.stop_on_retry = stop_on_retry
+
+    def curse(self, use_drones=False):
+        self.calls.append(("curse", self.id, use_drones))
+        if self.stop_on_curse:
+            raise _StopTest()
+        return True, 0
+
+    def uncurse(self):
+        self.calls.append(("uncurse", self.id))
+        if self.stop_on_uncurse:
+            raise _StopTest()
+        return True, 0
+
+    def _schedule_retry(self, is_curse, delay=15.0):
+        self.calls.append(("retry", self.id, is_curse, delay))
+        if self.stop_on_retry:
+            raise _StopTest()
+
+    def _is_inside_this_tp(self):
+        return True
+
+    def ensure_inside(self):
+        return True
+
+
+class TestCursingProtocol(unittest.TestCase):
+    def setUp(self):
+        self.TP = h.TradingPost
+        self._saved = (
+            self.TP._curse_uncurse_queue,
+            self.TP._last_validation_time,
+            self.TP._last_action_time,
+            self.TP._stationed_tp_id,
+            self.TP._seq_counter,
+        )
+        self.TP._curse_uncurse_queue = []
+        self.TP._last_validation_time = 0.0
+        self.TP._last_action_time = 0.0
+        self.TP._stationed_tp_id = None
+        self.TP._seq_counter = 0
+
+    def tearDown(self):
+        (
+            self.TP._curse_uncurse_queue,
+            self.TP._last_validation_time,
+            self.TP._last_action_time,
+            self.TP._stationed_tp_id,
+            self.TP._seq_counter,
+        ) = self._saved
+
+    def _run(self, clock, events, validate_results=None, last_validation=0.0, last_action=0.0):
+        """Run protocol with fakes until the configured fake TP raises _StopTest."""
+        ft = FakeTime(clock)
+        calls = events[0][2].calls
+        validate_calls = []
+        results = list(validate_results or [])
+
+        def fake_validate():
+            validate_calls.append(ft.now)
+            return results.pop(0) if results else True
+
+        self.TP._curse_uncurse_queue = list(events)
+        self.TP._curse_uncurse_queue.sort(key=lambda e: e[0])
+        self.TP._last_validation_time = last_validation
+        self.TP._last_action_time = last_action
+
+        with mock.patch.object(h, "time", ft), \
+                mock.patch.object(h, "validate_login_session", side_effect=fake_validate), \
+                mock.patch.object(h, "is_login_expired", return_value=False), \
+                mock.patch.object(h, "perform_login", return_value=True), \
+                mock.patch.object(h, "STAY_INSIDE_TP", True):
+            with self.assertRaises(_StopTest):
+                self.TP.initiate_cursing_protocol()
+        return ft, calls, validate_calls
+
+    def test_sleep_then_validate_then_curse_and_skip_close_group(self):
+        calls = []
+        tp1 = FakeTP(1, calls)
+        tp2 = FakeTP(2, calls, stop_on_curse=True)
+        ft, calls, validate_calls = self._run(
+            0.0,
+            [(1000.0, 1, tp1, True), (1100.0, 2, tp2, True)],
+        )
+        self.assertEqual(validate_calls, [940.0])
+        self.assertEqual(calls, [("curse", 1, True), ("curse", 2, False)])
+        self.assertEqual(ft.sleeps, [940.0, 100.0])
+        self.assertEqual(self.TP._last_action_time, 940.0)
+
+    def test_idle_gap_validates_after_wake_before_curse(self):
+        calls = []
+        tp1 = FakeTP(1, calls, stop_on_curse=True)
+        ft, calls, validate_calls = self._run(
+            0.0,
+            [(1000.0, 1, tp1, True)],
+            last_validation=100.0,
+            last_action=100.0,
+        )
+        self.assertEqual(validate_calls, [940.0])
+        self.assertEqual(calls, [("curse", 1, False)])
+
+    def test_uncurse_never_triggers_idle_validation(self):
+        calls = []
+        tp1 = FakeTP(1, calls, stop_on_uncurse=True)
+        tp1.is_cursed = True
+        ft, calls, validate_calls = self._run(
+            0.0,
+            [(1000.0, 1, tp1, False)],
+        )
+        self.assertEqual(validate_calls, [])
+        self.assertEqual(calls, [("uncurse", 1)])
+        self.assertEqual(ft.sleeps, [940.0, 60.0])
+
+    def test_failed_validation_retries_without_curse(self):
+        calls = []
+        tp1 = FakeTP(1, calls, stop_on_retry=True)
+        ft, calls, validate_calls = self._run(
+            0.0,
+            [(1000.0, 1, tp1, True)],
+            validate_results=[False],
+        )
+        self.assertEqual(validate_calls, [940.0])
+        self.assertEqual(calls, [("retry", 1, True, 15)])
+        self.assertEqual(self.TP._last_validation_time, 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -18,6 +18,7 @@ MAIN_LOG_FILE = LOGS_DIR / "ark_curser.log"
 # Load Configuration (Defaults: True, 10)
 AUTO_DELETE = get_config_value("logging.auto_delete", True)
 BACKUP_COUNT = get_config_value("logging.backup_count", 10)
+TEST_MODE = os.environ.get("ARK_CURSER_TEST_MODE") == "1"
 
 def rotate_logs_on_startup(log_file: Path, backups: int, auto_delete: bool):
     """
@@ -92,23 +93,25 @@ logger.setLevel(logging.DEBUG)
 logger.propagate = False
 
 if not logger.handlers:
-    # 1. Perform Rotation BEFORE adding handlers
-    rotate_logs_on_startup(MAIN_LOG_FILE, BACKUP_COUNT, AUTO_DELETE)
+    # 1. Perform Rotation BEFORE adding handlers (skip file I/O in test mode)
+    if not TEST_MODE:
+        rotate_logs_on_startup(MAIN_LOG_FILE, BACKUP_COUNT, AUTO_DELETE)
 
-    # 2. Console Handler (INFO)
+    # 2. Console Handler (INFO, quiet in test mode)
     console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(logging.INFO)
+    console_handler.setLevel(logging.CRITICAL if TEST_MODE else logging.INFO)
     console_handler.setFormatter(logging.Formatter(
         "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S"
     ))
     logger.addHandler(console_handler)
 
-    # 3. File Handler (DEBUG) - This will now create a FRESH file
-    file_handler = logging.FileHandler(MAIN_LOG_FILE, mode='w', encoding='utf-8')
-    file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S"
-    ))
-    logger.addHandler(file_handler)
+    if not TEST_MODE:
+        # 3. File Handler (DEBUG) - creates a FRESH file after rotation
+        file_handler = logging.FileHandler(MAIN_LOG_FILE, mode='w', encoding='utf-8')
+        file_handler.setLevel(logging.DEBUG)
+        file_handler.setFormatter(logging.Formatter(
+            "%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S"
+        ))
+        logger.addHandler(file_handler)
