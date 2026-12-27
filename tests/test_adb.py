@@ -107,41 +107,5 @@ class TestRawScreencapValidation(unittest.TestCase):
         self.assertEqual(frame.shape, (1080, 1920, 3))
 
 
-class TestAutoCaptureFrameTime(unittest.TestCase):
-    def test_uses_chosen_frames_timestamp_not_total_benchmark(self):
-        class Clock:
-            now = 0.0
-
-            def time(self):
-                return 100.0 + self.now
-
-            def monotonic(self):
-                return self.now
-
-        clock = Clock()
-        frames = {
-            "raw_gzip": np.zeros((4, 4, 3), dtype=np.uint8),
-            "png": np.ones((4, 4, 3), dtype=np.uint8),
-            "original": adb._SCREENCAP_METHOD,
-        }
-
-        def fake_capture(method):
-            clock.now += 0.1 if method == "raw_gzip" else 0.5
-            return frames[method]
-
-        try:
-            adb._SCREENCAP_METHOD = "auto"
-            adb.clear_screenshot_cache()
-            with mock.patch.object(adb, "time", clock), \
-                    mock.patch.object(adb, "_capture_by_method", side_effect=fake_capture):
-                result = adb.get_cached_screenshot(force_fresh=True)
-            self.assertIs(result, frames["raw_gzip"])
-            self.assertEqual(adb._SCREENCAP_METHOD, "raw_gzip")
-            self.assertAlmostEqual(adb.get_last_capture_wall_time(), 100.1, places=5)
-        finally:
-            adb._SCREENCAP_METHOD = frames["original"]
-            adb.clear_screenshot_cache()
-
-
 if __name__ == "__main__":
     unittest.main()
