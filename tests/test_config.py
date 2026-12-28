@@ -78,6 +78,21 @@ class TestSettings(unittest.TestCase):
         self.assertGreater(coords["tp_sidebar_active_min_cyan_fraction"], 0)
 
 
+    def test_factory_collection_config_and_templates_present(self):
+        cfg = self.settings.get("factory_collection")
+        self.assertIsInstance(cfg, dict)
+        self.assertIsInstance(cfg.get("enabled"), bool)
+        self.assertGreater(cfg.get("cooldown_seconds", 0), 0)
+        self.assertGreater(cfg.get("icon_wait_timeout", 0), 0)
+        self.assertGreater(cfg.get("verify_timeout", 0), 0)
+        coords = self.settings["screen_coordinates"]
+        self.assertEqual(len(coords["base_notification_bell_region"]), 4)
+        self.assertEqual(len(coords["base_notification_button"]), 2)
+        self.assertEqual(len(coords["notification_bar_region"]), 4)
+        for name in ("base-notification-bell", "notification-factory-ready"):
+            with self.subTest(template=name):
+                self.assertTrue((ROOT / "Templates" / f"{name}.png").exists())
+
     def test_production_timing_matches_code_constants(self):
         from tasks.handle_trading_posts import (
             CURSE_EXECUTION_BUFFER,

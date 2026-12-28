@@ -10,6 +10,7 @@ Python + ADB automation for Arknights base trading posts.
 - Uses drones to finish an order immediately when another trading post's event falls inside the conflict window (`curse_conflict_threshold`).
 - Validates the login session after waking, right before the first curse of a close-timer group, and logs in again if the session expired.
 - Optionally stays inside the trading post between curse and uncurse (`stay_inside_tp`) instead of re-navigating.
+- Collects ready factory products during long TP idle gaps after a successful uncurse, using the base notification bell and tapping only the factory cube icon.
 - Experiment: when already on a trading post detail page, can jump directly to another trading post via its left-sidebar `01/02/03` tab (`direct_tp_switch`), falling back to the normal base navigation if the switch does not confirm.
 - Adaptive wait timing (`utils/adaptive_waits.py`) learns open-loop static/animation delay timings and saves them to `config/adaptive_waits.pkl`. Condition waits (screen loads, selection/deselect/confirm states) are closed-loop polls with no pre-sleep; see `docs/wait-audit.md`.
 - Lightweight template-based recognition (timer digits and operator names); no OCR/ML runtime dependency.
@@ -72,6 +73,10 @@ Important keys:
 | `stay_inside_tp` | Stay at the cursed TP until uncurse |
 | `direct_tp_switch` | Use left-sidebar TP tabs (01/02/03) to switch TPs directly from a TP detail page |
 | `tp_direct_switch_timeout` | Max seconds to confirm a direct sidebar TP switch before falling back |
+| `factory_collection.enabled` | Enable the low-priority factory collection pass |
+| `factory_collection.cooldown_seconds` | Minimum time between factory collection passes (default 4 hours) |
+| `factory_collection.icon_wait_timeout` | Max seconds to wait for factory/TP notification icons after opening the bell |
+| `factory_collection.verify_timeout` | Max seconds to confirm the factory icon disappeared after tapping |
 | `worker_search_max_swipes` | Max worker-list swipes while searching for an operator |
 | `currently_testing` | Shortens the curse buffer to 2s for manual testing |
 
@@ -115,7 +120,12 @@ It uses `adb_path`, `device_ip`, and `screenshot_path` from `config/settings.yam
    - Validation runs after waking before a curse, never before sleeping and never before uncurse.
    - Close-timer trading posts share one validation; failed validation schedules a retry instead of cursing.
 
-6. **Logs**
+6. **Factory product collection**
+   - Runs only after a successful UNCURSE when the next queued event is a CURSE and its wake time is more than `curse_conflict_threshold` away (and the cooldown has elapsed).
+   - Opens the base notification bell, taps only the factory cube icon, and verifies that icon disappears. It never taps a global collect-all action or a Trading Post order-ready notification; if a Trading Post notification icon template (`notification-tp-order-ready.png`) is installed and matched, the pass aborts.
+   - Leaves the base in its normal overview state by closing the notification panel with the bell button. Factory collection does not use wake-time login validation and does not alter the TP validation/action timestamps.
+
+7. **Logs**
    - Logs rotate at startup and are written to `logs/ark_curser.log` (plus numbered backups).
    - Displayed times include seconds, for example `9:41:34 AM`.
 

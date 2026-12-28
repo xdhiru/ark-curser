@@ -34,6 +34,15 @@ worker_deselect_retap_interval: 0.8  # Re-tap Deselect All while cards remain se
 worker_selection_timeout: 1.5    # Max seconds to wait for a worker card tap to show selected
 worker_selection_max_attempts: 3 # Re-tap attempts if a worker card selection is dropped
 
+# Low-priority factory ready-product collection.
+# Runs once after a successful UNCURSE when the next queued event is a CURSE
+# and its wake time is more than curse_conflict_threshold away.
+factory_collection:
+  enabled: true
+  cooldown_seconds: 14400   # Minimum time between collection passes (4 hours)
+  icon_wait_timeout: 3.0    # Max seconds to wait for bottom notification icons
+  verify_timeout: 8.0       # Max seconds to confirm the factory icon disappeared
+
 # Logs auto-deletion
 logging:
   auto_delete: true
@@ -79,6 +88,11 @@ screen_coordinates:
   tp_sidebar_active_x_range: [10, 95]
   tp_sidebar_active_half_height: 30
   tp_sidebar_active_min_cyan_fraction: 0.25
+
+  # Notification bell / bottom notification strip (fixed HUD at 1080p)
+  base_notification_bell_region: [1680, 70, 1920, 210]
+  base_notification_button: [1835, 140]
+  notification_bar_region: [0, 960, 1920, 1080]
 
   # Operator class icons on the right edge of the worker screen
   operator_category_icons:

@@ -25,6 +25,11 @@ _HINT_MARGIN_X = 80
 _HINT_MARGIN_Y = 60
 
 
+def template_available(name: str) -> bool:
+    """Return True if a template PNG exists in user or core templates."""
+    return any((folder / f"{name}.png").exists() for folder in (USER_TEMPLATES, CORE_TEMPLATES))
+
+
 def _load_template(name: str) -> Optional[np.ndarray]:
     if name in _CACHE:
         return _CACHE[name]

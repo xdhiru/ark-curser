@@ -90,12 +90,14 @@ class TestCursingProtocol(unittest.TestCase):
             self.TP._curse_uncurse_queue,
             self.TP._last_validation_time,
             self.TP._last_action_time,
+            self.TP._last_factory_collection_time,
             self.TP._stationed_tp_id,
             self.TP._seq_counter,
         )
         self.TP._curse_uncurse_queue = []
         self.TP._last_validation_time = 0.0
         self.TP._last_action_time = 0.0
+        self.TP._last_factory_collection_time = 0.0
         self.TP._stationed_tp_id = None
         self.TP._seq_counter = 0
 
@@ -104,6 +106,7 @@ class TestCursingProtocol(unittest.TestCase):
             self.TP._curse_uncurse_queue,
             self.TP._last_validation_time,
             self.TP._last_action_time,
+            self.TP._last_factory_collection_time,
             self.TP._stationed_tp_id,
             self.TP._seq_counter,
         ) = self._saved
@@ -260,6 +263,92 @@ class TestCursingProtocol(unittest.TestCase):
         base.assert_not_called()
         self.assertIn(("ensure_inside", 1), calls)
         self.assertIn(("uncurse", 1), calls)
+
+    def test_factory_collection_runs_after_uncurse_for_long_idle_curse(self):
+        calls = []
+        tp1 = FakeTP(1, calls)
+        tp2 = FakeTP(2, calls, stop_on_curse=True)
+        collected = []
+
+        def fake_collect():
+            collected.append(self.TP._last_action_time)
+            return True
+
+        with mock.patch.object(h, "collect_factory_products", side_effect=fake_collect):
+            ft, calls, validate_calls = self._run(
+                0.0,
+                [(200.0, 1, tp1, False), (700.0, 2, tp2, True)],
+            )
+
+        self.assertEqual(collected, [200.0])
+        self.assertEqual(validate_calls, [640.0])
+        self.assertEqual(self.TP._last_action_time, 200.0)
+        self.assertEqual(ft.sleeps, [140.0, 60.0, 440.0, 35.0, 25.0])
+
+    def test_factory_collection_skipped_for_short_idle_gap(self):
+        calls = []
+        tp1 = FakeTP(1, calls)
+        tp2 = FakeTP(2, calls, stop_on_curse=True)
+        with mock.patch.object(h, "collect_factory_products") as collect:
+            self._run(0.0, [(200.0, 1, tp1, False), (480.0, 2, tp2, True)])
+        collect.assert_not_called()
+
+    def test_factory_collection_skipped_when_next_event_is_uncurse(self):
+        calls = []
+        tp1 = FakeTP(1, calls)
+        tp2 = FakeTP(2, calls, stop_on_uncurse=True)
+        with mock.patch.object(h, "collect_factory_products") as collect:
+            self._run(0.0, [(200.0, 1, tp1, False), (800.0, 2, tp2, False)])
+        collect.assert_not_called()
+
+    def test_factory_collection_not_run_after_curse(self):
+        calls = []
+        tp1 = FakeTP(1, calls)
+        tp2 = FakeTP(2, calls, stop_on_curse=True)
+        with mock.patch.object(h, "collect_factory_products") as collect:
+            self._run(0.0, [(200.0, 1, tp1, True), (800.0, 2, tp2, True)])
+        collect.assert_not_called()
+
+    def test_factory_collection_not_run_after_failed_uncurse(self):
+        calls = []
+        tp1 = FakeTP(1, calls, uncurse_result=(False, 0), stop_on_retry=True)
+        tp2 = FakeTP(2, calls, stop_on_curse=True)
+        with mock.patch.object(h, "collect_factory_products") as collect:
+            self._run(0.0, [(200.0, 1, tp1, False), (800.0, 2, tp2, True)])
+        collect.assert_not_called()
+
+    def test_factory_collection_respects_cooldown(self):
+        calls = []
+        tp1 = FakeTP(1, calls)
+        tp2 = FakeTP(2, calls, stop_on_curse=True)
+        self.TP._last_factory_collection_time = 150.0
+        with mock.patch.object(h, "collect_factory_products") as collect:
+            self._run(0.0, [(200.0, 1, tp1, False), (700.0, 2, tp2, True)])
+        collect.assert_not_called()
+
+    def test_factory_collection_disabled_by_config(self):
+        calls = []
+        tp1 = FakeTP(1, calls)
+        tp2 = FakeTP(2, calls, stop_on_curse=True)
+        with mock.patch.object(h, "FACTORY_COLLECTION_ENABLED", False), \
+                mock.patch.object(h, "collect_factory_products") as collect:
+            self._run(0.0, [(200.0, 1, tp1, False), (700.0, 2, tp2, True)])
+        collect.assert_not_called()
+
+    def test_factory_collection_exception_does_not_break_protocol(self):
+        calls = []
+        tp1 = FakeTP(1, calls)
+        tp2 = FakeTP(2, calls, stop_on_curse=True)
+        with mock.patch.object(
+            h, "collect_factory_products", side_effect=RuntimeError("boom")
+        ) as collect:
+            ft, calls, validate_calls = self._run(
+                0.0,
+                [(200.0, 1, tp1, False), (700.0, 2, tp2, True)],
+            )
+        collect.assert_called_once()
+        self.assertEqual(validate_calls, [640.0])
+        self.assertIn(("curse", 2, False), calls)
 
 
 if __name__ == "__main__":

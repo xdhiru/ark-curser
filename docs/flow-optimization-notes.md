@@ -118,3 +118,22 @@ Kept as-is (protects UI/UX edge cases):
 - **#8 Android BACK shortcuts beyond existing worker-panel close** (avoid changing navigation
   semantics/recovery paths).
 - **#9 Cached ROI state checks** already in place.
+
+## Factory collection routine (2026-12-29)
+
+- Ready factory products are non-critical because factory storage buffers production, so the routine
+  runs once after a successful UNCURSE only when the next queued event is a CURSE with wake time more
+  than `CURSE_CLUSTER_WINDOW` away (and a configurable cooldown has elapsed). It never runs after a
+  CURSE, after a failed UNCURSE, during a short gap, or inside the wake-validation/curse-prep window.
+- The next CURSE's wake-time login validation will clear navigation/stationed state anyway, so doing
+  the collection before that sleep does not cost the "stay inside TP" optimization.
+- Flow: reach normal base overview -> match/tap top-right bell (`base-notification-bell`) -> wait for
+  dark bottom notification strip -> match bottom factory cube icon (`notification-factory-ready`,
+  cropped to avoid the count/Collect All pill) -> tap only the cube icon -> require the cube icon to be
+  gone in two fresh frames while ignoring any unrelated icons that remain -> close the panel by tapping
+  the fixed bell button. Template search is over the whole bottom strip, so other notification icons do
+  not shift the factory icon out of a fixed x-position assumption.
+- Live-verified at 1920x1080 dark theme: collection cleared the cube/Collect All entry, restored the
+  zoomed-in base overview, and removed the factory ready badges. `notification-tp-order-ready.png` is
+  optional until a live TP-ready notification can be captured; even without it, the routine never taps
+  anything except the factory cube icon.

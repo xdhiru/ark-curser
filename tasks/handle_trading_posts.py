@@ -25,6 +25,7 @@ from tasks.navigation import (
     switch_tp_from_detail,
     get_active_tp_sidebar_tab,
 )
+from tasks.factory_collection import collect_factory_products
 from utils.ocr import read_timer_from_region
 from utils.adb import adb_tap, adb_back_key, get_cached_screenshot, slow_swipe_left
 from utils.logger import logger
@@ -54,6 +55,10 @@ UNCURSE_DELAY = float(get_config_value('uncurse_delay', 10))
 CURSE_CLUSTER_WINDOW = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)
 STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
 DIRECT_TP_SWITCH = bool(get_config_value('direct_tp_switch', True))
+FACTORY_COLLECTION_ENABLED = bool(get_config_value('factory_collection.enabled', True))
+FACTORY_COLLECTION_COOLDOWN = float(
+    get_config_value('factory_collection.cooldown_seconds', 14400)
+)
 WORKER_SEARCH_MAX_SWIPES = int(get_config_value('worker_search_max_swipes', 6))
 WORKER_CONFIRM_TIMEOUT = float(get_config_value('worker_confirmation_timeout', 20))
 WORKER_CONFIRM_RETAP_INTERVAL = float(get_config_value('worker_confirmation_retap_interval', 2.0))
@@ -186,6 +191,7 @@ class TradingPost:
     _stationed_tp_id = None
     _last_validation_time = 0.0
     _last_action_time = 0.0
+    _last_factory_collection_time = 0.0
 
     def __init__(self, x: int, y: int, tp_id: Optional[int] = None):
         self.x = x
@@ -1006,6 +1012,45 @@ class TradingPost:
         return last_activity <= 0 or (now - last_activity) > CURSE_CLUSTER_WINDOW
 
     @classmethod
+    def _maybe_collect_factory_products(cls):
+        """Collect factory products only in a long idle gap after an UNCURSE.
+
+        The next queued event must be a CURSE whose wake time is farther away
+        than the conflict/cluster threshold. Do not touch the validation/action
+        timestamps here: the next CURSE must still run wake-time validation and
+        reset navigation/stationed state itself.
+        """
+        if not FACTORY_COLLECTION_ENABLED:
+            return
+        if not cls._curse_uncurse_queue:
+            return
+
+        next_task_time, _, _, next_is_curse = cls._curse_uncurse_queue[0]
+        if not next_is_curse:
+            return
+
+        now = time.time()
+        next_wake = next_task_time - CURSE_EXECUTION_BUFFER
+        if next_wake - now <= CURSE_CLUSTER_WINDOW:
+            return
+        if (
+            cls._last_factory_collection_time > 0
+            and now - cls._last_factory_collection_time < FACTORY_COLLECTION_COOLDOWN
+        ):
+            return
+
+        logger.info(
+            f"Long TP idle window ({next_wake - now:.0f}s before next wake); "
+            "running factory collection before sleeping"
+        )
+        cls._last_factory_collection_time = now
+        cls._stationed_tp_id = None
+        try:
+            collect_factory_products()
+        except Exception as e:
+            logger.error(f"Factory collection failed: {e}", exc_info=True)
+
+    @classmethod
     def reset_state(cls):
         """Clear process-wide scheduling state before a fresh TP scan."""
         cls._instances.clear()
@@ -1014,6 +1059,7 @@ class TradingPost:
         cls._stationed_tp_id = None
         cls._last_validation_time = 0.0
         cls._last_action_time = 0.0
+        cls._last_factory_collection_time = 0.0
 
     @classmethod
     def initiate_cursing_protocol(cls):
@@ -1151,6 +1197,11 @@ class TradingPost:
                 if action_success:
                     cls._last_action_time = time.time()
                 current_event = None
+
+                # Factory collection is low priority: only in a long idle gap
+                # after a successful UNCURSE, before sleeping until the next CURSE.
+                if action_success and not is_curse:
+                    cls._maybe_collect_factory_products()
 
             except Exception as e:
                 logger.error(f"Protocol Error: {e}", exc_info=True)
