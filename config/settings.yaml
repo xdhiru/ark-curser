@@ -21,7 +21,7 @@ curse_execution_buffer: 60
 curse_conflict_threshold: 240
 curse_prelay: 40          # Final swap finishes this many seconds before the order completes
 curse_prep_lead: 25       # Start navigating/opening the worker panel this many seconds before curse_prelay
-uncurse_delay: 10         # Swap regular workers back this many seconds after the order completes
+uncurse_delay: 5          # Swap regular workers back this many seconds after the order completes
 stay_inside_tp: true      # Keep the bot inside the trading post between curse and uncurse
 direct_tp_switch: true    # Experiment: use the left sidebar 01/02/03 tabs on the TP detail page to switch TPs directly
 tp_direct_switch_timeout: 3.0  # Max seconds to confirm a direct sidebar TP switch before falling back to base navigation
