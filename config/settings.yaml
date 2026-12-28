@@ -14,12 +14,13 @@ stability_detection_interval_ms: 250  # Sampling interval for motion/stability c
 # Fine-tunable static Values 
 
 # TP Interaction Delays (in seconds)
-# Actual curse start = execution_time - curse_prelay - curse_execution_buffer.
-# With 60 + 40, swapping starts 100s before the order completes, leaving enough
-# room for navigation + operator selection before the timer expires.
+# Wake for wake-time login validation at execution_time - (buffer + prelay).
+# Navigation/worker-panel prep starts curse_prep_lead seconds before the swap
+# window, and the final operator selection/confirm runs at execution_time - prelay.
 curse_execution_buffer: 60
 curse_conflict_threshold: 240
-curse_prelay: 40          # Swap curse workers in this many seconds before the order completes
+curse_prelay: 40          # Final swap finishes this many seconds before the order completes
+curse_prep_lead: 25       # Start navigating/opening the worker panel this many seconds before curse_prelay
 uncurse_delay: 10         # Swap regular workers back this many seconds after the order completes
 stay_inside_tp: true      # Keep the bot inside the trading post between curse and uncurse
 direct_tp_switch: true    # Experiment: use the left sidebar 01/02/03 tabs on the TP detail page to switch TPs directly

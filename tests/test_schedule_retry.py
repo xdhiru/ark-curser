@@ -52,14 +52,14 @@ class TestScheduleRetry(unittest.TestCase):
         event_time = h.TradingPost._curse_uncurse_queue[0][0]
         self.assertEqual(event_time, now + 15.0)
 
-    def test_curse_retry_preserves_buffer_plus_delay(self):
+    def test_curse_retry_event_time_uses_delay_after_now(self):
         tp = self._make_tp(execution_time=1000.0)
         now = 900.0
         with mock.patch.object(h.time, "time", return_value=now):
             tp._schedule_retry(True, delay=15.0)
 
         event_time = h.TradingPost._curse_uncurse_queue[0][0]
-        self.assertEqual(event_time, now + h.CURSE_EXECUTION_BUFFER + 15.0)
+        self.assertEqual(event_time, now + 15.0)
 
 
 if __name__ == "__main__":

@@ -49,6 +49,7 @@ TESTING = get_config_value('currently_testing', False)
 CURSE_EXECUTION_BUFFER = 2 if TESTING else float(get_config_value('curse_execution_buffer', 60))
 CURSE_CONFLICT_THRESHOLD = float(get_config_value('curse_conflict_threshold', 240))
 CURSE_PRELAY = float(get_config_value('curse_prelay', 40))
+CURSE_PREP_LEAD = float(get_config_value('curse_prep_lead', 25))
 UNCURSE_DELAY = float(get_config_value('uncurse_delay', 10))
 CURSE_CLUSTER_WINDOW = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)
 STAY_INSIDE_TP = bool(get_config_value('stay_inside_tp', True))
@@ -195,6 +196,7 @@ class TradingPost:
         self.is_cursed = False
         self._curse_workers_confirmed = False
         self._curse_workers_saved = False
+        self._curse_prepared = False
 
         self.logger = TradingPostAdapter(logger, {'tp_id': tp_id if tp_id is not None else '?'})
 
@@ -399,8 +401,9 @@ class TradingPost:
     def _schedule_retry(self, is_curse: bool, delay: float = 15.0):
         now = time.time()
         if is_curse:
-            # Curse runs immediately at wake time (= event_time - buffer)
-            event_time = now + CURSE_EXECUTION_BUFFER + delay
+            # The curse event time is when the final swap runs; the protocol wakes
+            # CURSE_EXECUTION_BUFFER earlier, so the retry itself is the event time.
+            event_time = now + delay
         else:
             intended_time = (
                 self.execution_time + UNCURSE_DELAY if self.execution_time > 0 else 0.0
@@ -756,44 +759,73 @@ class TradingPost:
             retry_interval=WORKER_CONFIRM_RETAP_INTERVAL,
         )
 
+    def _prepare_worker_panel_for_curse(self) -> bool:
+        """Enter the worker panel and save productivity workers without confirming."""
+        entered, _ = self._enter_workers_section()
+        if not entered:
+            self.logger.error("Failed to open workers section")
+            return False
+
+        if getattr(self, "_curse_workers_confirmed", False) or getattr(self, "_curse_workers_saved", False):
+            saved = True
+        else:
+            saved, _ = self._save_productivity_workers()
+            if saved:
+                self._curse_workers_saved = True
+        if not saved:
+            self.logger.error("Failed to save productivity workers; aborting curse before changing workers")
+            return False
+        return True
+
+    def prepare_curse(self) -> bool:
+        """Navigate to this TP and open/save the worker panel well before the swap window."""
+        if getattr(self, "_curse_prepared", False):
+            return True
+        with self._ensure_inside_tp() as inside:
+            if not inside:
+                self._curse_prepared = False
+                return False
+            if not self._prepare_worker_panel_for_curse():
+                self._cancel_worker_section()
+                self._curse_prepared = False
+                return False
+            self._curse_prepared = True
+            return True
+
     def curse(self, use_drones: bool = False) -> Tuple[bool, int]:
         start_time = time.time()
         self.logger.info("Executing CURSE")
 
         with self._ensure_inside_tp() as inside:
             if not inside:
+                self._curse_prepared = False
                 return False, 0
 
-            entered, _ = self._enter_workers_section()
-            if not entered:
-                self.logger.error("Failed to open workers section")
-                return False, 0
-
-            if getattr(self, "_curse_workers_confirmed", False) or getattr(self, "_curse_workers_saved", False):
-                saved = True
-            else:
-                saved, _ = self._save_productivity_workers()
-                if saved:
-                    self._curse_workers_saved = True
-            if not saved:
-                self.logger.error("Failed to save productivity workers; aborting curse before changing workers")
-                return False, 0
+            if not getattr(self, "_curse_prepared", False):
+                if not self._prepare_worker_panel_for_curse():
+                    self._curse_prepared = False
+                    return False, 0
+                self._curse_prepared = True
 
             if not self._deselect_all_workers():
                 self.logger.error("Failed to deselect current workers; aborting curse")
+                self._curse_prepared = False
                 self._cancel_worker_section()
                 return False, 0
 
             if not self._select_workers(WorkerConfig.CURSE_WORKERS):
                 self.logger.error("Failed to select curse workers; aborting curse before confirm")
+                self._curse_prepared = False
                 self._cancel_worker_section()
                 return False, 0
 
             if not self._confirm_workers():
                 self.logger.error("Failed to confirm worker selection")
+                self._curse_prepared = False
                 self._cancel_worker_section()
                 return False, 0
 
+            self._curse_prepared = False
             self._curse_workers_confirmed = True
             self.is_cursed = True
             TradingPost._stationed_tp_id = self.id
@@ -836,6 +868,7 @@ class TradingPost:
 
     def uncurse(self) -> Tuple[bool, int]:
         start_time = time.time()
+        self._curse_prepared = False
         self.logger.info("Executing UNCURSE")
 
         with self._ensure_inside_tp() as inside:
@@ -1052,6 +1085,22 @@ class TradingPost:
                         current_event = None
                         continue
 
+                    # Prepare navigation/worker panel during the buffer/prelay lead
+                    # window, then wait until the planned swap time.
+                    prep_time = task_time - CURSE_PREP_LEAD
+                    prep_wait = prep_time - time.time()
+                    if prep_wait > 0:
+                        logger.debug(
+                            f"Waiting {prep_wait:.1f}s before preparing curse TP {tp.id}"
+                        )
+                        time.sleep(prep_wait)
+
+                    if not tp.prepare_curse():
+                        logger.warning(f"TP {tp.id} CURSE preparation failed; scheduling retry")
+                        tp._schedule_retry(True, delay=15)
+                        current_event = None
+                        continue
+
                     wait = task_time - time.time()
                     if wait > 0:
                         logger.debug(f"Waiting {wait:.1f}s before curse TP {tp.id}")
@@ -1108,6 +1157,7 @@ class TradingPost:
                 if current_event is not None:
                     try:
                         _, _, failed_tp, failed_is_curse = current_event
+                        failed_tp._curse_prepared = False
                         already_queued = any(
                             event[2].id == failed_tp.id
                             and event[3] == failed_is_curse

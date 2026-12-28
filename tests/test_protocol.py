@@ -41,6 +41,7 @@ class FakeTP:
         curse_result=(True, 0),
         uncurse_result=(True, 0),
         raise_on_curse=False,
+        prepare_result=True,
     ):
         self.id = tp_id
         self.calls = calls
@@ -50,6 +51,11 @@ class FakeTP:
         self.curse_result = curse_result
         self.uncurse_result = uncurse_result
         self.raise_on_curse = raise_on_curse
+        self.prepare_result = prepare_result
+
+    def prepare_curse(self):
+        self.calls.append(("prepare", self.id))
+        return self.prepare_result
 
     def curse(self, use_drones=False):
         self.calls.append(("curse", self.id, use_drones))
@@ -136,8 +142,15 @@ class TestCursingProtocol(unittest.TestCase):
             [(1000.0, 1, tp1, True), (1100.0, 2, tp2, True)],
         )
         self.assertEqual(validate_calls, [940.0])
-        self.assertEqual(calls, [("curse", 1, True), ("curse", 2, False)])
-        self.assertEqual(ft.sleeps, [940.0, 60.0, 40.0, 60.0])
+        self.assertEqual(
+            calls,
+            [
+                ("prepare", 1), ("curse", 1, True),
+                ("prepare", 2), ("curse", 2, False),
+            ],
+        )
+        # Wake at 940 -> prep at 975 -> swap at 1000, then repeat for TP 2.
+        self.assertEqual(ft.sleeps, [940.0, 35.0, 25.0, 40.0, 35.0, 25.0])
         self.assertEqual(self.TP._last_action_time, 1000.0)
 
     def test_idle_gap_validates_after_wake_before_curse(self):
@@ -150,8 +163,8 @@ class TestCursingProtocol(unittest.TestCase):
             last_action=100.0,
         )
         self.assertEqual(validate_calls, [940.0])
-        self.assertEqual(calls, [("curse", 1, False)])
-        self.assertEqual(ft.sleeps, [940.0, 60.0])
+        self.assertEqual(calls, [("prepare", 1), ("curse", 1, False)])
+        self.assertEqual(ft.sleeps, [940.0, 35.0, 25.0])
 
     def test_uncurse_never_triggers_idle_validation(self):
         calls = []
@@ -184,8 +197,19 @@ class TestCursingProtocol(unittest.TestCase):
             0.0,
             [(1000.0, 1, tp1, True)],
         )
-        self.assertEqual(calls, [("curse", 1, False), ("retry", 1, True, 15)])
+        self.assertEqual(calls, [("prepare", 1), ("curse", 1, False), ("retry", 1, True, 15)])
         self.assertEqual(self.TP._last_action_time, 0.0)
+
+    def test_failed_prepare_retries_without_curse(self):
+        calls = []
+        tp1 = FakeTP(1, calls, stop_on_retry=True, prepare_result=False)
+        ft, calls, validate_calls = self._run(
+            0.0,
+            [(1000.0, 1, tp1, True)],
+        )
+        self.assertEqual(validate_calls, [940.0])
+        self.assertEqual(calls, [("prepare", 1), ("retry", 1, True, 15)])
+        self.assertEqual(ft.sleeps, [940.0, 35.0])
 
     def test_failed_recovery_validation_not_stamped_as_valid(self):
         calls = []
@@ -206,6 +230,7 @@ class TestCursingProtocol(unittest.TestCase):
     def test_failed_curse_rescheduled_even_if_uncurse_queued_for_same_tp(self):
         calls = []
         tp1 = FakeTP(1, calls, raise_on_curse=True, stop_on_uncurse=True)
+        tp1._curse_prepared = True
         ft, calls, validate_calls = self._run(
             1000.0,
             [(1000.0, 1, tp1, True), (1100.0, 2, tp1, False)],
@@ -213,6 +238,7 @@ class TestCursingProtocol(unittest.TestCase):
         )
         self.assertIn(("retry", 1, True, 20), calls)
         self.assertIn(("uncurse", 1), calls)
+        self.assertFalse(tp1._curse_prepared)
 
     def test_uncurse_pre_entry_uses_ensure_inside_without_forced_base_trip(self):
         calls = []
