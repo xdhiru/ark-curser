@@ -137,8 +137,8 @@ class TestCursingProtocol(unittest.TestCase):
         )
         self.assertEqual(validate_calls, [940.0])
         self.assertEqual(calls, [("curse", 1, True), ("curse", 2, False)])
-        self.assertEqual(ft.sleeps, [940.0, 100.0])
-        self.assertEqual(self.TP._last_action_time, 940.0)
+        self.assertEqual(ft.sleeps, [940.0, 60.0, 40.0, 60.0])
+        self.assertEqual(self.TP._last_action_time, 1000.0)
 
     def test_idle_gap_validates_after_wake_before_curse(self):
         calls = []
@@ -151,6 +151,7 @@ class TestCursingProtocol(unittest.TestCase):
         )
         self.assertEqual(validate_calls, [940.0])
         self.assertEqual(calls, [("curse", 1, False)])
+        self.assertEqual(ft.sleeps, [940.0, 60.0])
 
     def test_uncurse_never_triggers_idle_validation(self):
         calls = []

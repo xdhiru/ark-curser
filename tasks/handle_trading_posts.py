@@ -1052,6 +1052,11 @@ class TradingPost:
                         current_event = None
                         continue
 
+                    wait = task_time - time.time()
+                    if wait > 0:
+                        logger.debug(f"Waiting {wait:.1f}s before curse TP {tp.id}")
+                        time.sleep(wait)
+
                     use_drones = cls._has_conflict(tp, task_time)
                     if use_drones:
                         logger.info(f"Conflict detected for TP {tp.id}, using drones.")
