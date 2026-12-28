@@ -1,13 +1,15 @@
 """
-Low-priority automatic collection of ready factory products.
+Low-priority collection of ready factory products and missed Trading Post orders.
 
 This routine runs only in a long idle gap after a successful UNCURSE, before the
 protocol sleeps until the next CURSE. It opens the base notification strip and
-taps only the factory cube icon; it never uses a global "collect all" action and
-never taps other notification icons (for example, Trading Post order-ready).
+taps the factory cube icon and/or the Trading Post order icon if present. If a
+Trading Post order was collected, the protocol restarts the full TP scan so all
+order timers and schedules are rebuilt from scratch.
 """
 
 import time
+from dataclasses import dataclass
 
 from tasks.navigation import reach_base, tap_coord
 from utils.adb import adb_tap, clear_screenshot_cache, get_cached_screenshot
@@ -40,6 +42,16 @@ PANEL_DARK_MEAN_THRESHOLD = 130.0
 _TEMPLATE_WARNED = set()
 
 
+@dataclass(frozen=True)
+class CollectionResult:
+    success: bool
+    factory_collected: bool = False
+    tp_orders_collected: bool = False
+
+    def __bool__(self):
+        return self.success
+
+
 def _warn_template_once(name: str, message: str) -> None:
     if name not in _TEMPLATE_WARNED:
         _TEMPLATE_WARNED.add(name)
@@ -65,8 +77,8 @@ def _tp_notification_match(screenshot):
     if not template_available(TP_TEMPLATE):
         _warn_template_once(
             TP_TEMPLATE,
-            f"Template {TP_TEMPLATE} is not installed; cannot specifically detect "
-            "a Trading Post order-ready notification (only the factory icon is tapped)",
+            f"Template {TP_TEMPLATE} is not installed; cannot detect "
+            "Trading Post order-ready notifications",
         )
         return None
     return find_best_match(
@@ -102,15 +114,15 @@ def _notification_icons_ready(screenshot) -> bool:
     )
 
 
-def _factory_icon_absent_stable(timeout: float) -> bool:
-    """Require two consecutive fresh frames without the factory cube icon."""
+def _icon_absent_stable(match_fn, timeout: float) -> bool:
+    """Require two consecutive fresh frames without the matched icon."""
     deadline = time.monotonic() + timeout
     absent_samples = 0
     while True:
         clear_screenshot_cache()
         shot = get_cached_screenshot()
         if shot is not None:
-            if factory_notification_match(shot) is None:
+            if match_fn(shot) is None:
                 absent_samples += 1
                 if absent_samples >= 2:
                     return True
@@ -119,6 +131,57 @@ def _factory_icon_absent_stable(timeout: float) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(VERIFY_POLL_INTERVAL)
+
+
+def _factory_icon_absent_stable(timeout: float) -> bool:
+    return _icon_absent_stable(factory_notification_match, timeout)
+
+
+def _tp_icon_absent_stable(timeout: float) -> bool:
+    return _icon_absent_stable(_tp_notification_match, timeout)
+
+
+def _collect_notification_icon(match_fn, verify_fn, label: str) -> str:
+    """Collect one notification icon and verify it disappears.
+
+    Returns "absent" when no icon was present, "collected" when the icon was
+    tapped and verified gone, or "failed" after bounded retries.
+    """
+    attempted = False
+    for attempt in range(1, TAP_ATTEMPTS + 1):
+        clear_screenshot_cache()
+        screenshot = get_cached_screenshot()
+        if screenshot is None:
+            continue
+        match = match_fn(screenshot)
+        if match is None:
+            return "collected" if attempted else "absent"
+
+        attempted = True
+        logger.info(
+            f"Collecting {label} via notification icon "
+            f"(attempt {attempt}/{TAP_ATTEMPTS})"
+        )
+        if not adb_tap(match["x"], match["y"]):
+            logger.warning(f"Failed to tap {label} notification icon")
+            continue
+
+        if verify_fn(VERIFY_TIMEOUT):
+            logger.info(f"{label} collection complete: notification icon cleared")
+            return "collected"
+
+        logger.warning(
+            f"{label} notification icon still present after attempt "
+            f"{attempt}/{TAP_ATTEMPTS}"
+        )
+
+    clear_screenshot_cache()
+    screenshot = get_cached_screenshot()
+    if screenshot is not None and match_fn(screenshot) is None:
+        logger.info(f"{label} collection complete: notification icon cleared")
+        return "collected"
+    logger.error(f"{label} collection failed: notification icon remained after retries")
+    return "failed"
 
 
 def _close_notification_panel() -> None:
@@ -136,21 +199,20 @@ def _close_notification_panel() -> None:
     )
 
 
-def collect_factory_products() -> bool:
-    """Run one factory collection pass from a safe base state.
+def collect_factory_products() -> CollectionResult:
+    """Collect ready factory and/or missed Trading Post orders from the bell.
 
-    Returns False on navigation/verification failure or when an unexpected
-    Trading Post order-ready notification is detected. A pass with no factory
-    notification to collect is a clean no-op and returns True.
+    ``tp_orders_collected`` is True only when a Trading Post order icon was
+    actually tapped and verified gone; callers must then rescan all TP timers.
     """
     if not reach_base():
-        logger.warning("Factory collection: failed to reach base overview")
-        return False
+        logger.warning("Notification collection: failed to reach base overview")
+        return CollectionResult(False)
 
     screenshot = get_cached_screenshot(force_fresh=True)
     if screenshot is None:
-        logger.warning("Factory collection: no screenshot at base overview")
-        return False
+        logger.warning("Notification collection: no screenshot at base overview")
+        return CollectionResult(False)
 
     bell = find_best_match(
         screenshot,
@@ -159,12 +221,12 @@ def collect_factory_products() -> bool:
         region=BELL_REGION,
     )
     if bell is None:
-        logger.info("Factory collection: notification bell not found; skipping")
-        return False
+        logger.info("Notification collection: notification bell not found; skipping")
+        return CollectionResult(False)
 
     if not adb_tap(bell["x"], bell["y"]):
-        logger.warning("Factory collection: failed to tap notification bell")
-        return False
+        logger.warning("Notification collection: failed to tap notification bell")
+        return CollectionResult(False)
 
     panel_opened = wait_until(
         lambda: notification_panel_visible(get_cached_screenshot()),
@@ -172,8 +234,8 @@ def collect_factory_products() -> bool:
         description="notification panel open",
     )
     if not panel_opened:
-        logger.info("Factory collection: notification panel did not open; skipping")
-        return False
+        logger.info("Notification collection: notification panel did not open; skipping")
+        return CollectionResult(False)
 
     try:
         wait_until(
@@ -182,57 +244,27 @@ def collect_factory_products() -> bool:
             description="notification icons",
         )
 
-        screenshot = get_cached_screenshot(force_fresh=True)
-        if screenshot is None:
-            logger.warning("Factory collection: no screenshot of notification panel")
-            return False
-
-        if _tp_notification_match(screenshot) is not None:
-            logger.warning(
-                "Factory collection aborted: Trading Post order-ready notification "
-                "is present; leaving it for the Trading Post flow"
-            )
-            return False
-
-        if factory_notification_match(screenshot) is None:
-            logger.info("Factory collection: no factory-ready notification; skipping")
-            return True
-
-        for attempt in range(1, TAP_ATTEMPTS + 1):
-            screenshot = get_cached_screenshot(force_fresh=True)
-            if screenshot is None:
-                continue
-
-            if _tp_notification_match(screenshot) is not None:
-                logger.warning(
-                    "Factory collection aborted: Trading Post order-ready notification "
-                    "is present; leaving it for the Trading Post flow"
-                )
-                return False
-
-            match = factory_notification_match(screenshot)
-            if match is None:
-                logger.debug("Factory notification icon already gone")
-                return True
-
-            logger.info(
-                f"Collecting factory products via notification icon "
-                f"(attempt {attempt}/{TAP_ATTEMPTS})"
-            )
-            if not adb_tap(match["x"], match["y"]):
-                logger.warning("Factory collection: failed to tap factory notification icon")
-                continue
-
-            if _factory_icon_absent_stable(VERIFY_TIMEOUT):
-                logger.info("Factory collection complete: factory notification icon cleared")
-                return True
-
-            logger.warning(
-                f"Factory notification icon still present after attempt "
-                f"{attempt}/{TAP_ATTEMPTS}"
-            )
-
-        logger.error("Factory collection failed: factory notification icon remained after retries")
-        return False
+        factory_status = _collect_notification_icon(
+            factory_notification_match,
+            _factory_icon_absent_stable,
+            "Factory product",
+        )
+        # Re-detect the TP icon from a fresh frame: removing the factory entry
+        # can shift the remaining notification icons horizontally.
+        tp_status = _collect_notification_icon(
+            _tp_notification_match,
+            _tp_icon_absent_stable,
+            "Trading Post order",
+        )
+        factory_collected = factory_status == "collected"
+        tp_collected = tp_status == "collected"
+        success = factory_status != "failed" and tp_status != "failed"
+        if success and not factory_collected and not tp_collected:
+            logger.info("Notification collection: no factory or TP-ready notification; skipping")
+        return CollectionResult(
+            success=success,
+            factory_collected=factory_collected,
+            tp_orders_collected=tp_collected,
+        )
     finally:
         _close_notification_panel()

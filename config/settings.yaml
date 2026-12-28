@@ -34,14 +34,14 @@ worker_deselect_retap_interval: 0.8  # Re-tap Deselect All while cards remain se
 worker_selection_timeout: 1.5    # Max seconds to wait for a worker card tap to show selected
 worker_selection_max_attempts: 3 # Re-tap attempts if a worker card selection is dropped
 
-# Low-priority factory ready-product collection.
+# Low-priority factory / missed Trading Post notification collection.
 # Runs once after a successful UNCURSE when the next queued event is a CURSE
 # and its wake time is more than curse_conflict_threshold away.
 factory_collection:
   enabled: true
   cooldown_seconds: 14400   # Minimum time between collection passes (4 hours)
   icon_wait_timeout: 3.0    # Max seconds to wait for bottom notification icons
-  verify_timeout: 8.0       # Max seconds to confirm the factory icon disappeared
+  verify_timeout: 8.0       # Max seconds to confirm a tapped notification icon disappeared
 
 # Logs auto-deletion
 logging:

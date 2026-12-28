@@ -21,7 +21,7 @@ in `WaitOptimizer.default_waits` and does not record learned timings.
 | `worker_deselect_all` | no card shows selection border | `worker_deselect_timeout` (4s) | re-tap Deselect All every `worker_deselect_retap_interval` (0.8s) |
 | `worker_confirmation_dialog` | worker panel closes | `worker_confirmation_timeout` (20s) | re-tap Confirm every `worker_confirmation_retap_interval` (2s) |
 | `drone_animation` | `tp-order-ready-to-deliver` appears | 12s | returns False |
-| factory collection | notification panel opens/closes, factory/TP icon appears, factory icon absent in two fresh frames | 3s panel/icon wait; `verify_timeout` (8s) per tap attempt | bounded tap retries; never sleeps toward the next TP event |
+| notification collection | notification panel opens/closes, factory/TP icon appears, tapped icon absent in two fresh frames | 3s panel/icon wait; `verify_timeout` (8s) per tap attempt | bounded tap retries; never sleeps toward the next TP event; TP collection requests a full rescan |
 | `login_sequence` | home screen appears after login | 60s | returns False |
 | screen polls in `reach_home_screen`, `find_trading_posts`, `wait_for_template`, worker-panel BACK close | screen/template state | loop deadline | no blind sleep before poll |
 

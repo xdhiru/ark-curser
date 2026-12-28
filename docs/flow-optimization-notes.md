@@ -119,7 +119,7 @@ Kept as-is (protects UI/UX edge cases):
   semantics/recovery paths).
 - **#9 Cached ROI state checks** already in place.
 
-## Factory collection routine (2026-12-29)
+## Factory / notification collection routine (2026-12-29)
 
 - Ready factory products are non-critical because factory storage buffers production, so the routine
   runs once after a successful UNCURSE only when the next queued event is a CURSE with wake time more
@@ -128,12 +128,19 @@ Kept as-is (protects UI/UX edge cases):
 - The next CURSE's wake-time login validation will clear navigation/stationed state anyway, so doing
   the collection before that sleep does not cost the "stay inside TP" optimization.
 - Flow: reach normal base overview -> match/tap top-right bell (`base-notification-bell`) -> wait for
-  dark bottom notification strip -> match bottom factory cube icon (`notification-factory-ready`,
-  cropped to avoid the count/Collect All pill) -> tap only the cube icon -> require the cube icon to be
-  gone in two fresh frames while ignoring any unrelated icons that remain -> close the panel by tapping
-  the fixed bell button. Template search is over the whole bottom strip, so other notification icons do
-  not shift the factory icon out of a fixed x-position assumption.
-- Live-verified at 1920x1080 dark theme: collection cleared the cube/Collect All entry, restored the
-  zoomed-in base overview, and removed the factory ready badges. `notification-tp-order-ready.png` is
-  optional until a live TP-ready notification can be captured; even without it, the routine never taps
-  anything except the factory cube icon.
+  dark bottom notification strip -> match bottom factory cube icon (`notification-factory-ready`) ->
+  tap it and require it gone in two fresh frames -> re-detect the Trading Post order icon
+  (`notification-tp-order-ready`) on a new frame because removing the factory entry can shift icons ->
+  tap it if present and require it gone in two fresh frames -> close the panel by tapping the fixed
+  bell button. Template search is over the whole bottom strip, so other notification icons do not
+  shift either icon out of a fixed x-position assumption.
+- If a Trading Post order icon was collected, `initiate_cursing_protocol()` returns a restart request
+  to `handle_trading_posts()`, which resets state, rescans every TP timer from base-left, and rebuilds
+  the queue exactly like startup. This picks the bot back up after a missed order/cycle. The rescan
+  preserves only `_last_factory_collection_time`; validation/action timestamps reset to 0 so the next
+  CURSE still performs wake-time login validation. If a restart rescan fails, it attempts session
+  validation and retries every 5s instead of exiting the process.
+- Live-verified at 1920x1080 dark theme with both entries visible together: the factory tap (with a
+  retry) and the shifted TP order tap both cleared their notification entries, all factory/TP ready
+  badges disappeared, and the base returned to normal overview. A subsequent live rescan read both
+  TP timers and queued their next curses (`TP 2` ~36m, `TP 1` ~2h), then restored the base overview.

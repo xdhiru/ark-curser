@@ -1012,43 +1012,46 @@ class TradingPost:
         return last_activity <= 0 or (now - last_activity) > CURSE_CLUSTER_WINDOW
 
     @classmethod
-    def _maybe_collect_factory_products(cls):
-        """Collect factory products only in a long idle gap after an UNCURSE.
+    def _maybe_collect_notifications(cls):
+        """Collect factory products and missed TP orders in a long idle gap.
 
         The next queued event must be a CURSE whose wake time is farther away
         than the conflict/cluster threshold. Do not touch the validation/action
         timestamps here: the next CURSE must still run wake-time validation and
         reset navigation/stationed state itself.
+
+        Returns the ``CollectionResult`` (or None when skipped/failed).
         """
         if not FACTORY_COLLECTION_ENABLED:
-            return
+            return None
         if not cls._curse_uncurse_queue:
-            return
+            return None
 
         next_task_time, _, _, next_is_curse = cls._curse_uncurse_queue[0]
         if not next_is_curse:
-            return
+            return None
 
         now = time.time()
         next_wake = next_task_time - CURSE_EXECUTION_BUFFER
         if next_wake - now <= CURSE_CLUSTER_WINDOW:
-            return
+            return None
         if (
             cls._last_factory_collection_time > 0
             and now - cls._last_factory_collection_time < FACTORY_COLLECTION_COOLDOWN
         ):
-            return
+            return None
 
         logger.info(
             f"Long TP idle window ({next_wake - now:.0f}s before next wake); "
-            "running factory collection before sleeping"
+            "running notification collection before sleeping"
         )
         cls._last_factory_collection_time = now
         cls._stationed_tp_id = None
         try:
-            collect_factory_products()
+            return collect_factory_products()
         except Exception as e:
-            logger.error(f"Factory collection failed: {e}", exc_info=True)
+            logger.error(f"Notification collection failed: {e}", exc_info=True)
+            return None
 
     @classmethod
     def reset_state(cls):
@@ -1198,10 +1201,19 @@ class TradingPost:
                     cls._last_action_time = time.time()
                 current_event = None
 
-                # Factory collection is low priority: only in a long idle gap
-                # after a successful UNCURSE, before sleeping until the next CURSE.
+                # Notification collection is low priority: only in a long idle
+                # gap after a successful UNCURSE, before sleeping until the next
+                # CURSE. If a missed TP order was collected, return to the
+                # outer loop so all TP timers/schedules are rebuilt from a fresh
+                # scan (same flow as startup).
                 if action_success and not is_curse:
-                    cls._maybe_collect_factory_products()
+                    collection = cls._maybe_collect_notifications()
+                    if getattr(collection, "tp_orders_collected", False):
+                        logger.info(
+                            "Trading Post order collected via notification bar; "
+                            "restarting full TP timer scan"
+                        )
+                        return True
 
             except Exception as e:
                 logger.error(f"Protocol Error: {e}", exc_info=True)
@@ -1238,8 +1250,7 @@ class TradingPost:
                 time.sleep(5)
 
 
-def handle_trading_posts():
-    TradingPost.reset_state()
+def _scan_and_initialize_trading_posts() -> None:
     if not reach_base_left_side():
         raise RuntimeError("Failed to reach trading post overview on base left side")
     tps = find_trading_posts()
@@ -1261,4 +1272,37 @@ def handle_trading_posts():
                 f"Failed to identify sidebar tab for trading post at ({match['x']}, {match['y']})"
             )
         remaining_ids.discard(tp.id)
-    TradingPost.initiate_cursing_protocol()
+
+
+def handle_trading_posts():
+    restart = False
+    while True:
+        saved_collection_time = getattr(
+            TradingPost, "_last_factory_collection_time", 0.0
+        )
+        TradingPost.reset_state()
+        if restart:
+            # Keep the notification-collection cooldown across the in-process
+            # rescan; validation/action timestamps intentionally reset so the
+            # next CURSE still performs wake-time login validation.
+            TradingPost._last_factory_collection_time = saved_collection_time
+
+        try:
+            _scan_and_initialize_trading_posts()
+        except RuntimeError as e:
+            if not restart:
+                raise
+            logger.error(
+                f"TP timer rescan after notification collection failed: {e}"
+            )
+            try:
+                if validate_login_session():
+                    logger.info("Session validated; retrying TP rescan")
+            except Exception as recovery_error:
+                logger.error(f"TP rescan recovery failed: {recovery_error}")
+            time.sleep(5)
+            continue
+
+        restart = bool(TradingPost.initiate_cursing_protocol())
+        if not restart:
+            return

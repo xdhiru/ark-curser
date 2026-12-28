@@ -89,7 +89,11 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(len(coords["base_notification_bell_region"]), 4)
         self.assertEqual(len(coords["base_notification_button"]), 2)
         self.assertEqual(len(coords["notification_bar_region"]), 4)
-        for name in ("base-notification-bell", "notification-factory-ready"):
+        for name in (
+            "base-notification-bell",
+            "notification-factory-ready",
+            "notification-tp-order-ready",
+        ):
             with self.subTest(template=name):
                 self.assertTrue((ROOT / "Templates" / f"{name}.png").exists())
 

@@ -5,6 +5,7 @@ from unittest import mock
 os.environ.setdefault("ARK_CURSER_TEST_MODE", "1")
 
 import tasks.handle_trading_posts as h
+from tasks.factory_collection import CollectionResult
 
 
 class _StopTest(BaseException):
@@ -349,6 +350,147 @@ class TestCursingProtocol(unittest.TestCase):
         collect.assert_called_once()
         self.assertEqual(validate_calls, [640.0])
         self.assertIn(("curse", 2, False), calls)
+
+    def test_protocol_returns_restart_request_when_tp_order_collected(self):
+        calls = []
+        tp1 = FakeTP(1, calls)
+        tp2 = FakeTP(2, calls, stop_on_curse=True)
+        ft = FakeTime(0.0)
+        self.TP._curse_uncurse_queue = [
+            (200.0, 1, tp1, False),
+            (700.0, 2, tp2, True),
+        ]
+        result = CollectionResult(
+            True, factory_collected=True, tp_orders_collected=True
+        )
+        with mock.patch.object(h, "time", ft), \
+                mock.patch.object(h, "validate_login_session") as validate, \
+                mock.patch.object(h, "is_login_expired", return_value=False), \
+                mock.patch.object(h, "STAY_INSIDE_TP", True), \
+                mock.patch.object(
+                    h, "collect_factory_products", return_value=result
+                ) as collect:
+            restart = self.TP.initiate_cursing_protocol()
+
+        self.assertTrue(restart)
+        collect.assert_called_once()
+        validate.assert_not_called()
+        self.assertEqual(calls, [("uncurse", 1)])
+        self.assertEqual(ft.sleeps, [140.0, 60.0])
+
+
+class TestHandleTradingPostsRestart(unittest.TestCase):
+    def test_handle_rescans_all_tps_and_preserves_collection_cooldown(self):
+        class _StopRescan(BaseException):
+            pass
+
+        created = []
+        resets = []
+        protocol_calls = []
+
+        class FakeTPClass:
+            _last_factory_collection_time = 0.0
+
+            @classmethod
+            def reset_state(cls):
+                resets.append(cls._last_factory_collection_time)
+                cls._last_factory_collection_time = 0.0
+
+            def __init__(self, x, y, tp_id):
+                self.id = tp_id if tp_id is not None else 1
+                created.append(
+                    (x, y, self.id, FakeTPClass._last_factory_collection_time)
+                )
+
+            @classmethod
+            def initiate_cursing_protocol(cls):
+                protocol_calls.append(cls._last_factory_collection_time)
+                if len(protocol_calls) == 1:
+                    cls._last_factory_collection_time = 1234.0
+                    return True
+                raise _StopRescan()
+
+        matches = [{"x": 220, "y": 590}]
+        with mock.patch.object(h, "TradingPost", FakeTPClass), \
+                mock.patch.object(
+                    h, "reach_base_left_side", return_value=True
+                ) as reach_left, \
+                mock.patch.object(
+                    h, "find_trading_posts", return_value=matches
+                ) as find:
+            with self.assertRaises(_StopRescan):
+                h.handle_trading_posts()
+
+        self.assertEqual(resets, [0.0, 1234.0])
+        self.assertEqual(
+            created,
+            [
+                (220, 590, 1, 0.0),
+                (220, 590, 1, 1234.0),
+            ],
+        )
+        self.assertEqual(protocol_calls, [0.0, 1234.0])
+        self.assertEqual(reach_left.call_count, 2)
+        self.assertEqual(find.call_count, 2)
+
+    def test_handle_retries_failed_restart_rescan_after_session_check(self):
+        class _StopRescan(BaseException):
+            pass
+
+        created = []
+        protocol_calls = []
+
+        class FakeTPClass:
+            _last_factory_collection_time = 0.0
+
+            @classmethod
+            def reset_state(cls):
+                cls._last_factory_collection_time = 0.0
+
+            def __init__(self, x, y, tp_id):
+                self.id = tp_id if tp_id is not None else 1
+                created.append(
+                    (x, y, self.id, FakeTPClass._last_factory_collection_time)
+                )
+
+            @classmethod
+            def initiate_cursing_protocol(cls):
+                protocol_calls.append(cls._last_factory_collection_time)
+                if len(protocol_calls) == 1:
+                    cls._last_factory_collection_time = 1234.0
+                    return True
+                raise _StopRescan()
+
+        ft = FakeTime(0.0)
+        matches = [{"x": 220, "y": 590}]
+        with mock.patch.object(h, "TradingPost", FakeTPClass), \
+                mock.patch.object(h, "time", ft), \
+                mock.patch.object(
+                    h,
+                    "reach_base_left_side",
+                    side_effect=[True, False, True],
+                ) as reach_left, \
+                mock.patch.object(
+                    h, "find_trading_posts", return_value=matches
+                ) as find, \
+                mock.patch.object(
+                    h, "validate_login_session", return_value=True
+                ) as validate:
+            with self.assertRaises(_StopRescan):
+                h.handle_trading_posts()
+
+        self.assertEqual(reach_left.call_count, 3)
+        self.assertEqual(find.call_count, 2)
+        validate.assert_called_once()
+        self.assertEqual(ft.sleeps, [5.0])
+        self.assertEqual(
+            created,
+            [
+                (220, 590, 1, 0.0),
+                (220, 590, 1, 1234.0),
+            ],
+        )
+        self.assertEqual(protocol_calls, [0.0, 1234.0])
 
 
 if __name__ == "__main__":
