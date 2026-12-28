@@ -19,7 +19,7 @@ stability_detection_interval_ms: 250  # Sampling interval for motion/stability c
 # window, and the final operator selection/confirm runs at execution_time - prelay.
 curse_execution_buffer: 60
 curse_conflict_threshold: 240
-curse_prelay: 40          # Final swap finishes this many seconds before the order completes
+curse_prelay: 20          # Final swap finishes this many seconds before the order completes
 curse_prep_lead: 25       # Start navigating/opening the worker panel this many seconds before curse_prelay
 uncurse_delay: 5          # Swap regular workers back this many seconds after the order completes
 stay_inside_tp: true      # Keep the bot inside the trading post between curse and uncurse

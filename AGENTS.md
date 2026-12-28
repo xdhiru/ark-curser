@@ -49,7 +49,7 @@ Target environment: Android emulator at **1920x1080 (16:9)** with the game's **d
 
 Do not break these without explicit user direction and testing:
 
-1. **Reserved swap lead time**: `curse_execution_buffer` (60s) + `curse_prelay` (40s) is intentional. A curse event is scheduled at `execution_time - curse_prelay`; the protocol wakes at `task_time - curse_execution_buffer` (lead time = buffer + prelay). Do not shrink these defaults to "speed up" the bot.
+1. **Reserved swap lead time**: `curse_execution_buffer` (60s) + `curse_prelay` (20s) is intentional (total 80s before order completion). A curse event is scheduled at `execution_time - curse_prelay`; the protocol wakes at `task_time - curse_execution_buffer` (lead time = buffer + prelay). Do not shrink these defaults further without explicit user direction.
 2. **Wake-time login validation**:
    - Sleep until wake time first; validate **after waking, before a CURSE**, never before sleeping.
    - Validation runs only for CURSE events and only when there was a real idle gap since the last validation/action (`> CURSE_CLUSTER_WINDOW`).

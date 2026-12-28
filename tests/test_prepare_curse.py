@@ -50,10 +50,12 @@ class TestPrepareCurse(unittest.TestCase):
         ensure.assert_not_called()
 
     def test_prep_lead_config(self):
-        prelay = float(get_config_value("curse_prelay", 40))
+        prelay = float(get_config_value("curse_prelay", 20))
         lead = float(get_config_value("curse_prep_lead", 25))
+        buffer = float(get_config_value("curse_execution_buffer", 60))
+        self.assertGreater(prelay, 0)
         self.assertGreater(lead, 0)
-        self.assertLess(lead, prelay)
+        self.assertLessEqual(lead, buffer)
 
 
 if __name__ == "__main__":

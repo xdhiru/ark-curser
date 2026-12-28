@@ -52,7 +52,7 @@ TESTING = get_config_value('currently_testing', False)
 
 CURSE_EXECUTION_BUFFER = 2 if TESTING else float(get_config_value('curse_execution_buffer', 60))
 CURSE_CONFLICT_THRESHOLD = float(get_config_value('curse_conflict_threshold', 240))
-CURSE_PRELAY = float(get_config_value('curse_prelay', 40))
+CURSE_PRELAY = float(get_config_value('curse_prelay', 20))
 CURSE_PREP_LEAD = float(get_config_value('curse_prep_lead', 25))
 UNCURSE_DELAY = float(get_config_value('uncurse_delay', 5))
 CURSE_CLUSTER_WINDOW = max(CURSE_CONFLICT_THRESHOLD, CURSE_PRELAY + UNCURSE_DELAY + 30.0)

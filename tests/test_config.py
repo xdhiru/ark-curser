@@ -111,9 +111,9 @@ class TestSettings(unittest.TestCase):
         if self.settings.get("currently_testing"):
             self.skipTest("currently_testing overrides buffer")
         self.assertEqual(self.settings["curse_execution_buffer"], 60)
-        self.assertEqual(self.settings["curse_prelay"], 40)
+        self.assertEqual(self.settings["curse_prelay"], 20)
         self.assertEqual(CURSE_EXECUTION_BUFFER, 60)
-        self.assertEqual(CURSE_PRELAY, 40)
+        self.assertEqual(CURSE_PRELAY, 20)
         self.assertEqual(CURSE_CONFLICT_THRESHOLD, 240)
 
     def test_config_loader_fails_fast_on_missing_or_corrupt_config(self):

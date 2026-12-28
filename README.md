@@ -67,7 +67,7 @@ Important keys:
 | `template_path` | Core templates directory, relative to repo root (`Templates/`) |
 | `screencap_method` | `auto`, `raw_gzip`, or `png` |
 | `screenshot_cache_seconds` | Screenshot cache lifetime; cache is also cleared on every input |
-| `curse_execution_buffer` / `curse_prelay` | Reserved lead time before order completion (defaults 60s + 40s) |
+| `curse_execution_buffer` / `curse_prelay` | Reserved lead time before order completion (defaults 60s + 20s) |
 | `uncurse_delay` | Delay after order completion before restoring workers |
 | `curse_conflict_threshold` | Time window used for close-timer groups and drone conflicts |
 | `stay_inside_tp` | Stay at the cursed TP until uncurse |
