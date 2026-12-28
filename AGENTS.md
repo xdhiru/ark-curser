@@ -58,7 +58,7 @@ Do not break these without explicit user direction and testing:
    - Validation leaves the bot at home/inbox, so update validation/stationed state (`_stationed_tp_id = None`).
 3. **Close-timer conflict / drones**: `_has_conflict()` checks another TP's queued event within `CURSE_CLUSTER_WINDOW`; conflicting curses use `curse(use_drones=True)`. Preserve the fallback if drone order collection fails.
 4. **Stay inside TP**: with `stay_inside_tp: true`, the bot stays at the cursed TP between curse and uncurse. `_stationed_tp_id` is class-level and must match the exact `TradingPost.id`.
-5. **Fail safe on worker reading**: if productivity workers cannot be identified/saved, abort the curse before changing workers; if saved workers are unavailable, abort uncurse rather than clearing the post.
+5. **Fail safe on worker reading**: if productivity workers cannot be identified/saved, abort the curse before changing workers; if saved workers are unavailable, abort uncurse rather than clearing the post. During TP scan/rescan, if saved productivity workers exist for a TP and the currently assigned workers are exactly `CURSE_WORKERS`, restore the saved productivity workers before scheduling (open worker panel, verify assigned operators, swap back, re-read timer); if the guard fails, retry initialization rather than treating curse workers as productivity.
 6. **Retries/recovery**: failed curse/uncurse events are rescheduled; the protocol has exception recovery. Don't silently drop events.
 7. **Screen-state safety**: the game can take time to load transitions (including network latency). Do not act on frames until the expected state is stable; avoid force-fresh screenshot loops and polling without a loading/settle guard. Keep fixed waits where they protect UI animations/edge cases (see note #4 in `docs/flow-optimization-notes.md`).
 8. **Timer/formatting**: log times display seconds, e.g. `9:41:34 AM`; timer reading validates HH:MM:SS ranges and rejects `00:00:00`/invalid values. Timer recognition uses digit-template matching only.
@@ -72,7 +72,7 @@ Do not break these without explicit user direction and testing:
 - `worker_grid_region` left edge must stay at/before `~590` so partially clipped first-column names (e.g. `x~623`) match; right edge stops before the category sidebar.
 - `screencap_method: auto` benchmarks `raw_gzip` vs `png` once and picks fastest; cache TTL is short and cleared on any tap/swipe/back.
 - Recognition uses templates only (no OCR/ML runtime); keep it dependency-light and fast on CPU-only machines.
-- `config/adaptive_waits.pkl` is generated runtime state and ignored; delete it to reset learned waits.
+- `adaptive_waits.save_file` (default `config/adaptive_waits.pkl`) stores learned open-loop timings; delete it to reset. `worker_state.save_file` (default `config/saved_productivity_workers.json`) stores last-known productivity workers per TP for the scan/rescan worker guard; delete it to forget them. Both runtime files are ignored by git.
 - `logging.backup_count` controls log rotation (`logs/ark_curser.log`).
 - `currently_testing: true` shortens `CURSE_EXECUTION_BUFFER` to 2s — use only for manual testing, not production.
 

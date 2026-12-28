@@ -4,9 +4,12 @@ Trading post management with curse/uncurse scheduling.
 
 import logging
 import heapq
+import json
+import os
 import time
 from contextlib import contextmanager
 from collections import OrderedDict
+from pathlib import Path
 from typing import List, Tuple, Optional, Iterable, Dict, Set
 
 import numpy as np
@@ -60,6 +63,9 @@ FACTORY_COLLECTION_COOLDOWN = float(
     get_config_value('factory_collection.cooldown_seconds', 14400)
 )
 WORKER_SEARCH_MAX_SWIPES = int(get_config_value('worker_search_max_swipes', 6))
+WORKER_STATE_SAVE_FILE = get_config_value(
+    'worker_state.save_file', 'config/saved_productivity_workers.json'
+)
 WORKER_CONFIRM_TIMEOUT = float(get_config_value('worker_confirmation_timeout', 20))
 WORKER_CONFIRM_RETAP_INTERVAL = float(get_config_value('worker_confirmation_retap_interval', 2.0))
 WORKER_DESELECT_TIMEOUT = float(get_config_value('worker_deselect_timeout', 4))
@@ -179,6 +185,84 @@ class WorkerConfig:
     KNOWN_NAMES = tuple(WORKERS.keys())
 
 
+def _saved_worker_state_path() -> Optional[Path]:
+    # Unit tests must never read/write the live runtime worker state file.
+    if os.environ.get("ARK_CURSER_TEST_MODE"):
+        return None
+    path = Path(WORKER_STATE_SAVE_FILE)
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parents[1] / path
+    return path
+
+
+def _valid_productivity_worker_list(workers) -> bool:
+    return (
+        isinstance(workers, (list, tuple))
+        and len(workers) == 3
+        and len(set(workers)) == 3
+        and all(name in WorkerConfig.WORKERS for name in workers)
+        and set(workers) != set(WorkerConfig.CURSE_WORKERS)
+    )
+
+
+def _load_saved_productivity_workers() -> Dict[int, List[str]]:
+    path = _saved_worker_state_path()
+    if path is None or not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as e:
+        logger.warning(f"Failed to load saved worker state from {path}: {e}")
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    saved: Dict[int, List[str]] = {}
+    for key, workers in raw.items():
+        try:
+            tp_id = int(key)
+        except (TypeError, ValueError):
+            continue
+        if tp_id > 0 and _valid_productivity_worker_list(workers):
+            saved[tp_id] = list(workers)
+    return saved
+
+
+def _remember_productivity_workers(tp_id, workers) -> None:
+    if not isinstance(tp_id, int):
+        return
+    if not _valid_productivity_worker_list(workers):
+        return
+    path = _saved_worker_state_path()
+    if path is None:
+        return
+    try:
+        saved = _load_saved_productivity_workers()
+        saved[tp_id] = list(workers)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(path.suffix + ".tmp")
+        tmp_path.write_text(
+            json.dumps(
+                {str(k): saved[k] for k in sorted(saved)},
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(tmp_path, path)
+    except Exception as e:
+        logger.warning(f"Failed to save productivity workers for TP {tp_id}: {e}")
+
+
+def _known_productivity_workers_snapshot() -> Dict[int, List[str]]:
+    """Merge persisted productivity workers with current in-memory TP state."""
+    known = _load_saved_productivity_workers()
+    for tp in list(getattr(TradingPost, "_instances", [])):
+        tp_id = getattr(tp, "id", None)
+        workers = getattr(tp, "productivity_workers", None)
+        if isinstance(tp_id, int) and _valid_productivity_worker_list(workers):
+            known[tp_id] = list(workers)
+    return known
+
+
 class TradingPostAdapter(logging.LoggerAdapter):
     def process(self, msg, kwargs):
         return f"[TP {self.extra['tp_id']}] {msg}", kwargs
@@ -193,7 +277,13 @@ class TradingPost:
     _last_action_time = 0.0
     _last_factory_collection_time = 0.0
 
-    def __init__(self, x: int, y: int, tp_id: Optional[int] = None):
+    def __init__(
+        self,
+        x: int,
+        y: int,
+        tp_id: Optional[int] = None,
+        previous_workers_by_tp: Optional[Dict[int, List[str]]] = None,
+    ):
         self.x = x
         self.y = y
         self.id = tp_id
@@ -203,6 +293,7 @@ class TradingPost:
         self._curse_workers_confirmed = False
         self._curse_workers_saved = False
         self._curse_prepared = False
+        self._previous_workers_by_tp = dict(previous_workers_by_tp or {})
 
         self.logger = TradingPostAdapter(logger, {'tp_id': tp_id if tp_id is not None else '?'})
 
@@ -218,15 +309,24 @@ class TradingPost:
         max_attempts = 3
         for attempt in range(max_attempts):
             if self._update_execution_time():
-                self._schedule_curse()
-                return
+                guard = self._guard_curse_workers_after_rescan()
+                if guard == "ok":
+                    self._schedule_curse()
+                    return
+                if guard == "restored":
+                    if self._update_execution_time():
+                        self._schedule_curse()
+                        return
+                # Do not let a stale timer survive a failed worker guard or
+                # post-restore timer read; the retry must re-initialize.
+                self.execution_time = 0.0
             if attempt + 1 < max_attempts:
                 self.logger.warning(
-                    f"Timer read failed during initialization (attempt {attempt + 1}/{max_attempts}); retrying"
+                    f"Timer/worker recovery failed during initialization (attempt {attempt + 1}/{max_attempts}); retrying"
                 )
                 static_wait("retry_delay")
         self.logger.error(
-            "Failed to read order timer during initialization; scheduling retry"
+            "Failed to read timer or verify/restore workers during initialization; scheduling retry"
         )
         self._schedule_retry(True, delay=15)
 
@@ -427,20 +527,20 @@ class TradingPost:
         self.logger.warning(f"Scheduled {type_str} retry in {delay:.0f}s")
 
     # --- Worker Logic ---
-    def _save_productivity_workers(self) -> Tuple[bool, int]:
+    def _identify_assigned_workers(self) -> List[str]:
         screenshot = get_cached_screenshot()
         if screenshot is None:
             screenshot = get_cached_screenshot(force_fresh=True)
         if screenshot is None:
-            return False, 0
+            return []
 
-        self.productivity_workers = []
         regions = [
             SCREEN_COORDS['productivity_worker_1_region'],
             SCREEN_COORDS['productivity_worker_2_region'],
             SCREEN_COORDS['productivity_worker_3_region'],
         ]
         used_names: Set[str] = set()
+        workers: List[str] = []
 
         for region in regions:
             ranked = find_templates_in_region(
@@ -472,25 +572,91 @@ class TradingPost:
                     f"Could not identify a registered worker in region {region} "
                     f"(ambiguous or unreadable name)"
                 )
-                self.productivity_workers = []
-                return False, 0
+                return []
 
             if worker_name in used_names:
                 self.logger.error(
                     f"Worker '{worker_name}' identified in multiple slots; aborting"
                 )
-                self.productivity_workers = []
-                return False, 0
+                return []
 
             used_names.add(worker_name)
-            self.productivity_workers.append(worker_name)
+            workers.append(worker_name)
+
+        if len(set(workers)) != len(regions):
+            self.logger.error("Could not identify three distinct productivity workers")
+            return []
+        return workers
+
+    def _save_productivity_workers(self) -> Tuple[bool, int]:
+        workers = self._identify_assigned_workers()
+        self.productivity_workers = workers
+        if not workers:
+            return False, 0
 
         self.logger.info(f"Saved workers: {self.productivity_workers}")
-        if len(set(self.productivity_workers)) != len(regions):
-            self.logger.error("Could not identify three distinct productivity workers")
-            self.productivity_workers = []
-            return False, 0
+        _remember_productivity_workers(self.id, self.productivity_workers)
         return True, 0
+
+    def _guard_curse_workers_after_rescan(self) -> str:
+        """Check assigned workers during TP scan and undo leftover curse swaps.
+
+        Returns ``"ok"`` when no recovery is needed, ``"restored"`` when the
+        previous productivity workers were restored, or ``"failed"`` when the
+        guard could not read/restore safely (caller retries initialization).
+        """
+        previous = getattr(self, "_previous_workers_by_tp", {}).get(self.id)
+        if not _valid_productivity_worker_list(previous):
+            return "ok"
+
+        entered, _ = self._enter_workers_section()
+        if not entered:
+            self.logger.error("Worker recovery guard: failed to open workers section")
+            return "failed"
+
+        current = self._identify_assigned_workers()
+        if not current:
+            self.logger.error("Worker recovery guard: failed to read assigned workers")
+            self._cancel_worker_section()
+            return "failed"
+
+        if set(current) != set(WorkerConfig.CURSE_WORKERS):
+            self.logger.debug(
+                "Worker recovery guard: assigned workers are not curse workers"
+            )
+            self._cancel_worker_section()
+            self.productivity_workers = current
+            return "ok"
+
+        self.logger.warning(
+            f"Detected curse workers {current} during TP scan; "
+            f"restoring previous productivity workers {previous}"
+        )
+        if not self._deselect_all_workers():
+            self.logger.error("Worker recovery guard: failed to deselect curse workers")
+            self._cancel_worker_section()
+            return "failed"
+        if not self._select_workers(previous):
+            self.logger.error("Worker recovery guard: failed to select productivity workers")
+            self._cancel_worker_section()
+            return "failed"
+        if not self._confirm_workers():
+            self.logger.error("Worker recovery guard: failed to confirm restored workers")
+            self._cancel_worker_section()
+            return "failed"
+
+        self.productivity_workers = list(previous)
+        self._curse_workers_confirmed = False
+        self._curse_workers_saved = False
+        self._curse_prepared = False
+        self.is_cursed = False
+        TradingPost._stationed_tp_id = self.id
+        _remember_productivity_workers(self.id, previous)
+        self._collect_orders(max_attempts=1)
+        self.logger.info(
+            f"Restored productivity workers {self.productivity_workers} on TP {self.id}"
+        )
+        return "restored"
 
     def _sort_workers(self):
         # Only the last sort tab determines ordering. Tapping Trust and then Skill
@@ -1250,7 +1416,9 @@ class TradingPost:
                 time.sleep(5)
 
 
-def _scan_and_initialize_trading_posts() -> None:
+def _scan_and_initialize_trading_posts(
+    previous_workers_by_tp: Optional[Dict[int, List[str]]] = None,
+) -> None:
     if not reach_base_left_side():
         raise RuntimeError("Failed to reach trading post overview on base left side")
     tps = find_trading_posts()
@@ -1266,7 +1434,12 @@ def _scan_and_initialize_trading_posts() -> None:
             tp_id = next(iter(remaining_ids))
         else:
             tp_id = None
-        tp = TradingPost(match["x"], match["y"], tp_id)
+        if previous_workers_by_tp:
+            tp = TradingPost(
+                match["x"], match["y"], tp_id, previous_workers_by_tp
+            )
+        else:
+            tp = TradingPost(match["x"], match["y"], tp_id)
         if tp.id is None:
             raise RuntimeError(
                 f"Failed to identify sidebar tab for trading post at ({match['x']}, {match['y']})"
@@ -1280,6 +1453,7 @@ def handle_trading_posts():
         saved_collection_time = getattr(
             TradingPost, "_last_factory_collection_time", 0.0
         )
+        known_workers = _known_productivity_workers_snapshot()
         TradingPost.reset_state()
         if restart:
             # Keep the notification-collection cooldown across the in-process
@@ -1288,7 +1462,7 @@ def handle_trading_posts():
             TradingPost._last_factory_collection_time = saved_collection_time
 
         try:
-            _scan_and_initialize_trading_posts()
+            _scan_and_initialize_trading_posts(known_workers)
         except RuntimeError as e:
             if not restart:
                 raise

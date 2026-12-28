@@ -97,6 +97,11 @@ class TestSettings(unittest.TestCase):
             with self.subTest(template=name):
                 self.assertTrue((ROOT / "Templates" / f"{name}.png").exists())
 
+    def test_worker_state_config_present(self):
+        cfg = self.settings.get("worker_state")
+        self.assertIsInstance(cfg, dict)
+        self.assertTrue(cfg.get("save_file"))
+
     def test_production_timing_matches_code_constants(self):
         from tasks.handle_trading_posts import (
             CURSE_EXECUTION_BUFFER,

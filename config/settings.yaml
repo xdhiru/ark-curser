@@ -43,6 +43,11 @@ factory_collection:
   icon_wait_timeout: 3.0    # Max seconds to wait for bottom notification icons
   verify_timeout: 8.0       # Max seconds to confirm a tapped notification icon disappeared
 
+# Last known productivity workers per TP, persisted so a TP scan/rescan can
+# restore them if it finds curse workers still assigned (e.g. after a crash).
+worker_state:
+  save_file: "config/saved_productivity_workers.json"
+
 # Logs auto-deletion
 logging:
   auto_delete: true

@@ -48,6 +48,7 @@ logs/
 .env
 .env.local
 config/adaptive_waits.pkl
+config/saved_productivity_workers.json
 
 # Notes (development scratch)
 notes.txt

@@ -77,6 +77,7 @@ Important keys:
 | `factory_collection.cooldown_seconds` | Minimum time between notification collection passes (default 4 hours) |
 | `factory_collection.icon_wait_timeout` | Max seconds to wait for factory/TP notification icons after opening the bell |
 | `factory_collection.verify_timeout` | Max seconds to confirm a tapped notification icon disappeared |
+| `worker_state.save_file` | Persisted last-known productivity workers per TP (default `config/saved_productivity_workers.json`, ignored by git) |
 | `worker_search_max_swipes` | Max worker-list swipes while searching for an operator |
 | `currently_testing` | Shortens the curse buffer to 2s for manual testing |
 
@@ -124,6 +125,7 @@ It uses `adb_path`, `device_ip`, and `screenshot_path` from `config/settings.yam
    - Runs only after a successful UNCURSE when the next queued event is a CURSE and its wake time is more than `curse_conflict_threshold` away (and the cooldown has elapsed).
    - Opens the base notification bell and taps only the matched factory cube icon and/or Trading Post order icon (never arbitrary notification icons or fixed Collect All / Exchange All pill positions), verifying each tapped icon disappears.
    - If a Trading Post order icon was collected, the bot restarts the full TP timer scan (same reset/scan flow as startup): all TP timers and schedule entries are rebuilt from a fresh scan, the collection cooldown is preserved, and validation/action timestamps reset so the next CURSE still performs wake-time login validation.
+   - During a TP scan/rescan, if saved productivity workers are known for that TP, the bot opens the worker panel and reads the currently assigned operators. If they are exactly the curse trio (`Proviso`, `Quartz`, `Tequila`), it swaps back the saved productivity workers before scheduling; if the check/restore fails, initialization retries instead of treating curse workers as productivity. Last-known workers are saved to `worker_state.save_file` so the guard also works after a process restart.
    - Leaves the base in its normal overview state by closing the notification panel with the bell button. Factory-only collection does not alter TP validation/action timestamps.
 
 7. **Logs**

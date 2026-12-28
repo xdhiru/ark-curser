@@ -144,3 +144,11 @@ Kept as-is (protects UI/UX edge cases):
   retry) and the shifted TP order tap both cleared their notification entries, all factory/TP ready
   badges disappeared, and the base returned to normal overview. A subsequent live rescan read both
   TP timers and queued their next curses (`TP 2` ~36m, `TP 1` ~2h), then restored the base overview.
+- Worker recovery guard: on every TP scan/rescan, if a saved productivity-worker list exists for that
+  TP, the bot opens the operator panel, reads the three pinned assigned workers, and compares them to
+  the curse trio. If they match, it deselects, selects the saved productivity workers, confirms, and
+  re-reads the order timer before scheduling. If they do not match, it closes the panel with BACK and
+  keeps the current workers. If reading/restoring fails, initialization retries and clears any stale
+  timer so curse workers are never silently treated as productivity workers. Last-known productivity
+  workers are persisted to `config/saved_productivity_workers.json` (ignored by git) and updated
+  whenever they are saved during curse prep, so the guard also works after a process restart.
